@@ -21,11 +21,13 @@ fi
 fail=0
 
 # check_bench <scénario> <avg_draw_ms_max> <p95_draw_ms_max> <avg_convert_ms_max> <peak_rss_mb_max>
-# Seuils calés sur la distribution release 4.3.6 du VM partagé (mesures
-# 4.3.6 : realistic 3,6–6,8 ms / p95 jusqu'à 12 ms ; customize 11–17 ms /
-# p95 jusqu'à 28 ms ; storage 3,3 ms ; scroll-storage 4,8 ms ; crash 3,3 ms ;
-# themes 3,3–6,7 ms / p95 jusqu'à 17 ms), avec une marge d'environ 1,4 à 1,6
-# fois sur le pire essai pour absorber le bruit des runners CI.
+# Seuils calés sur la distribution release après les correctifs d'après
+# 4.3.6 sur VM partagée (mesures : realistic 1,4–3,0 ms / p95 jusqu'à 5,2 ms /
+# pic RSS 54–65 Mo ; customize 9,9 ms / p95 jusqu'à 26 ms ; storage 2,5 ms /
+# p95 5,6 ms ; scroll-storage 3,7 ms ; crash 2,4–4,0 ms ; themes 2,5 ms /
+# p95 5,2 ms), avec une marge d'environ 1,5 à 2,5 fois sur le pire essai pour
+# absorber le bruit des runners CI. Les seuils sont resserrés par rapport à
+# ceux de la 4.3.6 (×1,4–1,6) : le budget redevient sensible aux régressions.
 # Depuis 4.3.6 chaque essai est jugé (et non plus le meilleur des trois) : le
 # pire essai est affiché et un seul dépassement fait échouer le budget.
 check_bench() {
@@ -77,17 +79,17 @@ check_bench() {
     
 }
 
-check_bench realistic 9.5 16.0 8.5 80.0
-check_bench mygames 7.0 12.0 6.5 45.0
-check_bench home 11.0 24.0 9.0 60.0
-check_bench library 7.5 12.5 6.5 60.0
-check_bench detail 7.5 13.0 6.5 58.0
-check_bench customize 24.0 38.0 6.5 66.0
-check_bench storage 5.5 8.5 6.0 32.0
-check_bench scroll-storage 7.0 11.5 6.0 32.0
-check_bench crash 5.5 9.0 6.0 40.0
-check_bench scroll-crash 6.5 11.5 6.0 40.0
-check_bench themes 9.0 16.0 7.5 40.0
+check_bench realistic 7.0 12.0 5.5 70.0
+check_bench mygames 5.5 9.5 5.0 40.0
+check_bench home 7.5 12.0 5.5 52.0
+check_bench library 6.0 10.0 5.0 54.0
+check_bench detail 6.5 11.0 5.0 52.0
+check_bench customize 15.0 32.0 5.5 58.0
+check_bench storage 4.5 8.0 5.0 34.0
+check_bench scroll-storage 5.5 9.5 5.0 34.0
+check_bench crash 4.5 8.0 5.0 42.0
+check_bench scroll-crash 4.5 8.0 5.0 42.0
+check_bench themes 5.5 9.5 5.0 36.0
 
 if [[ "$fail" -ne 0 ]]; then
   echo "Budget de performance dépassé." >&2

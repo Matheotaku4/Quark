@@ -284,9 +284,10 @@ attempts per scenario; the CI budget now judges every attempt):**
 - Image cache caps: 4 MiB decoded / 6 MiB rendered layers on a 1080p screen
   (×1.25 on 1440p, ×1.6 on 4K), source images capped at 900 px (1080p),
   990 px (1440p) or 1125 px (4K); shrink on idle or high RSS, fonts load
-  lazily. 4.3.6 adds a 192 MiB decode budget, a bounded decode queue (4
-  running, 32 waiting), a 64 MiB local image read cap and a 512 MiB / 30-day
-  disk cache.
+  lazily. 4.3.6 adds a bounded decode queue (4 running, 32 waiting), a
+  64 MiB local image read cap and a 512 MiB / 30-day disk cache; the decode
+  budget is 10 MiB on `main` (192 MiB in 4.3.6), so one large banner decodes
+  alone and `realistic` peak RSS stays under 61 MB.
 - **Release 4.3.4** (best of three runs then; historical, no rendering change
   since 4.3.2): `realistic` 2.9 ms mean draw (p95 3.6 ms), 60 MB peak RSS;
   `mygames` 2.6 ms; `customize` 6.4 ms; `storage` (650 games) 2.0 ms and
@@ -302,7 +303,7 @@ attempts per scenario; the CI budget now judges every attempt):**
   flatpak-builder and linted), `perf.yml` (native performance budget),
   `fuzz.yml` (scheduled parsers fuzzing) and `release.yml` (tar.gz, .deb,
   AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 314 native tests (1 ignored) and the core test suite (861 tests,
+- **Tests**: 319 native tests (1 ignored) and the core test suite (861 tests,
   5 ignored, plus 2 critical flow and 6 GOG cloud end-to-end tests) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev

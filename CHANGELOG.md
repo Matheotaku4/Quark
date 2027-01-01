@@ -15,10 +15,33 @@ Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
   (`ArtworkCache::refresh_all`), qui vide les caches disque et mémoire et
   oublie les échecs mémorisés ; le compteur d'octets du cache disque ne
   compte plus deux fois une entrée remplacée.
-- **Mineurs** : commentaire de damage corrigé dans `main.rs` ; attributs
-  `allow(dead_code)` obsolètes retirés de `media.rs` et `window.rs`.
+- **Mineurs** : commentaire de damage corrigé dans `main.rs` (tuiles
+  Wayland) ; attributs `allow(dead_code)` obsolètes retirés de `media.rs` et
+  `window.rs`.
+- **Accessibilité et clavier** : réglage « Réduire les animations »
+  (`settings.reduce_motion`, défaut faux, ancienne config conservée) qui
+  saute les défilements animés ; Tab amène l'élément focalisé à l'écran
+  quand il est hors de la zone visible d'un `ScrollFrame` (`ui.rs`).
+- **Thèmes par fichier** : import d'un fichier `.json`/`.quarktheme`
+  (16 Kio max) par sélecteur ou texte collé ; export par dossier + nom via
+  une modale, écriture atomique (temporaire puis renommage), 8 clés i18n
+  dans les six langues (`theme_editor.rs`, `app_tools.rs`,
+  `extra_modals.rs`, `settings.rs`).
+- **Wayland** : le damage compare les tampons par tuiles de 64 px, fusionne
+  les tuiles modifiées en rectangles disjoints (16 max) et envoie un
+  `damage_buffer` par rectangle ; repli plein écran au-delà (`wayland.rs`).
+- **Images et performances** : une illustration hors du clip courant n'est
+  ni demandée, ni décodée, ni protégée en cache (marge du culling) ; pendant
+  l'attente d'une source, le repli procédural est dessiné sans couche en
+  cache ; budget mémoire de décodage abaissé de 192 Mio à 10 Mio (une
+  bannière 1920×620 se décode seule, les jaquettes restent parallèles). Pic
+  RSS `realistic` ramené de 70–81 Mo à 53,7–54,6 Mo sur 12 essais avec
+  visuels de démo (48,9–56,7 Mo sans). Seuils de `tools/perf-budget.sh`
+  resserrés (×1,5–2,5 au lieu de ×1,4–1,6).
+- **Réseau** : client HTTP de téléchargement partagé par politique
+  (`net::download_client_with`), utilisé aussi par l'updater (`update.rs`).
 - **Tests** : 861 cœurs (5 ignorés, plus 2 `critical_flows` et 6
-  `gog_cloud_e2e`) et 314 natifs (1 ignoré) ; 1 428 clés dans les six
+  `gog_cloud_e2e`) et 319 natifs (1 ignoré) ; 1 436 clés dans les six
   langues.
 
 ## [4.3.6] - 2026-12-31

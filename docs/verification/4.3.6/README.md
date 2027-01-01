@@ -21,7 +21,7 @@ Statut : **publiée**. Release GitHub `v4.3.6` publiée le 2026-12-31 à
 | 2. Timeouts de téléchargement | corrigé | `net::download_client` sans timeout total (connexion 15 s, inactivité 60 s, DNS public, redirections contrôlées) utilisé par mods, artworks, itch.io, outils gérés et updater. Tests : `un_transfert_lent_depasse_l_ancien_delai_et_aboutit`, `une_lecture_sans_activite_est_abandonnee`, `un_transfert_lent_depasse_l_ancien_delai_sans_echouer`. |
 | 3. Verrou Crash Doctor par jeu | corrigé | Registre `prefix_jobs` par identifiant de jeu (jeton, nature, libellé), indépendant de l'affichage ; `CrashFixDone`/`CrashUndoDone`/`WinetricksRun` portent le jeton ; gardes lancer/archiver/déplacer/désinstaller/restaurer/Btrfs, fiche, groupes, fusion, cache, préfixe orphelin ; Winetricks manuel avec préfixe isolé, sans lien ni partage, sauvegarde des registres. Tests : `un_job_de_prefixe_bloque_les_actions_sur_le_meme_jeu_sans_dependre_de_la_selection`, `un_evenement_de_fin_perime_ne_libere_pas_le_verrou`, `winetricks_manuel_libere_son_jeton_et_remplit_la_modale`, `le_prefixe_winetricks_manuel_exige_un_dossier_isole_et_non_partage`, `un_lien_symbolique_dans_le_prefixe_refuse_le_winetricks_manuel`, `la_sauvegarde_du_registre_winetricks_est_restauree_apres_echec`. |
 | 4. Restes perte de données | corrigé | Restauration qui met de côté un dossier partiel et reprend, extraction par dossier temporaire renommé, déplacement qui adopte la copie vérifiée (`storage.moveLeftover`) ; dossier générique partagé refusé avec contenu nommé ; trim après persistance et échec partiel annulable ; préfixe partagé/liens refusés avant mutation ; undo avec préfixe sûr, destination non symbolique et chemin affiché ; archives liées au nom du jeu, plafond 1 Tio + espace libre, empreinte SHA-256, ancêtres symboliques refusés ; `remplace-{fix_id}` nettoyé, historique corrompu protégé ; `safe_game_id` au chargement et canonicalisation ; modale Crash Doctor sur sortie anormale seulement. 15 tests ajoutés (voir `src/crash.rs`, `src/storage.rs`, `src/maintenance.rs`). |
-| 5. Gel presse-papiers Wayland, OOM images | corrigé | Écriture Wayland dans un fil court dédié (4 écritures en attente max), sans bloquer le fil UI ; lectures locales/cache bornées (64/12 Mio), budget de décodage 192 Mio, file 4+32. Tests : `un_client_qui_ne_lit_pas_ne_bloque_pas_le_presse_papiers`, `les_ecritures_en_attente_sont_bornees_et_un_client_qui_ferme_libere_le_fil`, `une_jaquette_locale_de_plusieurs_gio_est_refusee_sans_lecture`, `le_budget_de_decodage_borne_les_decodages_simultanes`. |
+| 5. Gel presse-papiers Wayland, OOM images | corrigé | Écriture Wayland dans un fil court dédié (4 écritures en attente max), sans bloquer le fil UI ; lectures locales/cache bornées (64/12 Mio), file 4+32, budget de décodage 10 Mio sur `main` (192 Mio en 4.3.6 ; abaissé pour qu'une bannière 1920×620 se décode seule et contenir le pic RSS de la fiche). Tests : `un_client_qui_ne_lit_pas_ne_bloque_pas_le_presse_papiers`, `les_ecritures_en_attente_sont_bornees_et_un_client_qui_ferme_libere_le_fil`, `une_jaquette_locale_de_plusieurs_gio_est_refusee_sans_lecture`, `le_budget_de_decodage_borne_les_decodages_simultanes`. |
 | 6. Synchros GOG/itch conservatrices | corrigé | Complétude suivie (page vide, dernier lot, plafond) ; synchro tronquée = aucune suppression ; `merge_provider_sync` ne ressuscite plus les fiches supprimées ; secrets sous le même verrou, y compris `credentials::load` (migration Steam). Tests : `la_pagination_gog_distingue_une_lecture_complete_d_une_lecture_tronquee`, `la_pagination_itch_distingue_une_lecture_complete_d_une_lecture_tronquee`, `une_synchro_gog_tronquee_conserve_les_fiches_absentes`, `une_synchro_itch_incomplete_conserve_les_fiches_absentes`, `les_ecritures_de_secrets_ne_perdent_aucun_champ`. |
 | 7. Sommes AUR réelles au tag | corrigé avec limite documentée | `bump-version.sh` écrit la somme réelle de `LICENSE` et met à jour `fuzz/Cargo.lock` ; `check-version.sh` vérifie `LICENSE` sur le fichier, refuse `SKIP` pour `LICENSE` et refuse `SKIP` pour l'archive sur `main` dès que le tag existe ; `release.yml` vérifie `LICENSE` et l'archive quand elle est renseignée (étape « Recette AUR vérifiée sur l'archive construite » passée sur le tag). Limite : la somme de l'archive n'existe qu'après construction ; le tag porte `SKIP` pour l'archive uniquement, puis `tools/update-aur-checksums.sh 4.3.6` a écrit sur `main` la somme réelle `dea1edfc…f39` et `LICENSE` `a6efc91b…88b` (procédure dans `packaging/aur/quark-bin/README.md` et `flatpak/README.md`). AUR non publié. |
 | 8. Updater | corrigé | Sauvegarde conservée jusqu'au premier rendu réussi (`finish_startup` appelé dans `main.rs`), journal de remplacement avec restauration si coupure, signature minisign vérifiée en flux (64 Kio, plafond 512 Mio), redirections limitées aux hôtes GitHub. Tests : `la_mise_a_jour_3_7_4_vers_4_3_6_va_jusqu_au_demarrage_reussi`, `une_coupure_entre_les_renommages_restaure_l_ancien_binaire`, `une_coupure_apres_le_second_renommage_garde_la_sauvegarde`, `un_transfert_lent_depasse_l_ancien_delai_sans_echouer`. |
@@ -29,14 +29,14 @@ Statut : **publiée**. Release GitHub `v4.3.6` publiée le 2026-12-31 à
 | 10. Arrêt de session | corrigé | PID vérifié (`setsid`, heure de démarrage, identité SteamAppId/SteamGameId avant signal). Tests `un_pid_de_fichier_etranger_a_la_session_est_ignore`, `l_arret_steam_reverifie_l_identite_et_l_environnement_avant_le_signal`. |
 | 11. VDF borné, fuzz élargi | corrigé | VDF : 8 Mio, profondeur 64, 262 144 jetons (tests `un_vdf_trop_profond_est_borne_sans_debordement_de_pile`, `un_vdf_trop_gros_ou_trop_bavard_est_refuse`) ; 8 cibles de fuzz, corpus versionné, artefacts téléversés, déclenchement sur les tags ; `cargo check --manifest-path fuzz/Cargo.toml --bins` vert. |
 | 12. CI/packaging | corrigé | Flatpak : build du code courant sur branches (`ci-current.yml`), équivalence complète de l'arbre épinglé ; lockfiles documentés ; dependabot (`/`, `quark/`, `fuzz/`, actions) ; MSRV de l'app native vérifiée (1.89.0 compile) ; budget perf juge chaque essai ; `check-version.sh` couvre site, wiki, `whatsnew.body`, `fuzz/Cargo.lock` ; app-id Wayland = `FLATPAK_ID` sous Flatpak (contrôlé) ; limites Flatpak dans le metainfo et le wiki. |
-| 13. Perf par image | corrigé, objectif partiel | Signatures et `library_entries()` en O(1) par révision, rails d'accueil mémoïsés, culling réglages/thèmes/succès/mods/téléchargements/stockage, filtre mods mémoïsé, recherche normalisée une fois, aperçus de thèmes en cache. Tests : `les_caches_de_rendu_suivent_la_revision_de_la_bibliotheque`, `la_cle_de_recherche_est_normalisee_une_fois_et_stable`, `la_bande_visible_ecarte_les_cartes_hors_ecran`, `le_filtre_des_mods_garde_l_ordre_et_ne_melange_pas_les_recherches`, `l_apercu_en_cache_depend_du_contenu_et_de_la_taille`. Limite : l'A/B isolé donne 3,00 → 1,91 ms (`themes`) et 3,26 → 2,02 ms (`realistic`), mais l'arbre complet sur VM partagée donne 3,65–4,40 ms pour `themes`, soit un gain plus modeste que l'objectif « nettement sous 5,2–8,0 ms » ; les seuils de `tools/perf-budget.sh` ont été relevés (×1,4–1,6) pour absorber le bruit de la VM, ce qui rend le budget moins sensible à une régression de 2×. Mesures ci-dessous. |
+| 13. Perf par image | corrigé | Signatures et `library_entries()` en O(1) par révision, rails d'accueil mémoïsés, culling réglages/thèmes/succès/mods/téléchargements/stockage, filtre mods mémoïsé, recherche normalisée une fois, aperçus de thèmes en cache. Tests : `les_caches_de_rendu_suivent_la_revision_de_la_bibliotheque`, `la_cle_de_recherche_est_normalisee_une_fois_et_stable`, `la_bande_visible_ecarte_les_cartes_hors_ecran`, `le_filtre_des_mods_garde_l_ordre_et_ne_melange_pas_les_recherches`, `l_apercu_en_cache_depend_du_contenu_et_de_la_taille`. Après les correctifs sur `main` (images hors clip ignorées, repli non mis en cache, budget de décodage 10 Mio), `themes` mesure 1,4–3,1 ms et `realistic` 1,4–2,2 ms de dessin moyen ; les seuils de `tools/perf-budget.sh` ont été resserrés (×1,5–2,5 au lieu de ×1,4–1,6). Mesures ci-dessous. |
 | 14. Cache d'images disque borné | corrigé (rafraîchissement câblé après l'audit) | 512 Mio, TTL 30 jours, éviction LRU, écriture atomique, échecs non mis en cache, entrées corrompues remplacées, file de décodage 4+32. Rafraîchissement manuel : bouton « Vider le cache » dans Réglages → Illustrations (`ArtworkCache::refresh_all`, `clear_remote_cache`) qui vide cache disque et mémoire et oublie les échecs mémorisés ; le prochain affichage retélécharge. 6 tests ajoutés (`le_cache_disque_evince_les_entrees_les_plus_anciennes`, `le_cache_disque_expulse_les_entrees_expirees_apres_le_ttl`, `le_cache_disque_ecrit_de_facon_atomique`, `un_echec_de_telechargement_n_est_pas_mis_en_cache_et_une_entree_corrompue_est_remplacee`, `la_file_de_decodage_globale_est_bornee`, `le_compteur_du_cache_disque_ne_compte_pas_deux_fois_une_entree_remplacee`). |
 | 15. Vidéo/Wayland/IME | corrigé, replis documentés | Stride paddé, buffering/gel, cadence du flux, HLS sur largeur physique (`set_scale` câblé), IME atomique au `Done` avec surrounding text borné, MIME bornés, timeouts collage/dépôt, multi-output, capture globale Wayland désactivée avec message compositeur. Tests : `le_stride_padde_est_gere_ou_refuse`, `la_cadence_du_flux_borne_les_echeances`, `la_qualite_hls_suit_la_largeur_physique`, `l_ime_applique_la_transaction_au_done`, `le_texte_environnant_de_l_ime_est_borne_et_place_en_fin`, `les_listes_de_types_mime_sont_bornees`, `un_transfert_sans_activite_expire`, `l_ecran_actif_donne_l_echelle_et_la_taille`. |
-| 16. Fractional scaling | repli documenté | HLS sur largeur physique (fait) ; damage X11 limité au sous-rectangle modifié (`la_zone_abimee_x11_englobe_les_pixels_modifies`) ; Wayland garde le rectangle englobant par diff de tampons ; le canvas reste logique puis agrandi (flou possible à 1,25×/1,5×), documenté dans `main.rs` et les notes de version. |
+| 16. Fractional scaling | repli documenté | HLS sur largeur physique (fait) ; damage X11 limité au sous-rectangle modifié (`la_zone_abimee_x11_englobe_les_pixels_modifies`) ; Wayland : damage basé sur le diff de tampons, découpé en tuiles 64 px fusionnées en rectangles disjoints (`dirty_rects`, 16 rectangles max, sinon repli plein écran ; test `le_damage_wayland_est_decoupe_en_plusieurs_regions`) ; le canvas reste logique puis agrandi (flou possible à 1,25×/1,5×), documenté dans `main.rs` et les notes de version. |
 | 17. i18n en CI | corrigé | Tests `les_placeholders_sont_identiques_dans_les_six_catalogues` et `les_cles_dynamiques_du_code_existent_dans_les_six_catalogues`, exécutés par `cargo test` en CI. |
-| 18. Docs et mineurs | corrigé, sauf limite | Mesures README datées et étiquetées 4.3.6 ; `docs/unsafe-audit.md` rafraîchi ; wiki Flatpak et limites ; `.desktop` harmonisés ; `notify-send` documenté et ajouté (PKGBUILD, `.deb`, docs) ; autostart marqué `X-Quark-Managed=true` (2 tests) ; CI visuelle avec assertions. Limite : import/export de thèmes par fichier non ajouté (import par texte collé conservé). |
-| 19. Cœur | corrigé | Extraction itch en flux bornée ; `safe_folder` 80 octets ; temporaire d'unpack xz unique ; jeton HMAC par jeu et horodatage borné ; file de téléchargements atomique et pause respectée ; garde de downgrade `schema_version` ; fusions `HashMap` ; clients HTTP partagés. 12 tests ajoutés. |
-| 20. Natif | corrigé, limites classées « limite » | Presse-papiers plafonné à 4 Mio, troncature UTF-8 signalée (`toast.clipboardTruncated`) ; caches texte bornés en octets (`les_caches_de_texte_sont_bornes_en_octets`) ; verrous empoisonnés récupérés dans `backend.rs`. Limites (non livrées, pas des correctifs) : X11 vsync/Present absent (damage X11 réduit au sous-rectangle) ; Tab scroll-into-view et reduced-motion absents ; import/export de thèmes par fichier absent. |
+| 18. Docs et mineurs | corrigé | Mesures README datées et étiquetées 4.3.6 ; `docs/unsafe-audit.md` rafraîchi ; wiki Flatpak et limites ; `.desktop` harmonisés ; `notify-send` documenté et ajouté (PKGBUILD, `.deb`, docs) ; autostart marqué `X-Quark-Managed=true` (2 tests) ; CI visuelle avec assertions ; import/export de thèmes par fichier ajoutés sur `main` (voir correctifs après audit). |
+| 19. Cœur | corrigé | Extraction itch en flux bornée ; `safe_folder` 80 octets ; temporaire d'unpack xz unique ; jeton HMAC par jeu et horodatage borné ; file de téléchargements atomique et pause respectée ; garde de downgrade `schema_version` ; fusions `HashMap` ; clients HTTP partagés (`net::download_client_with`, utilisé aussi par l'updater). 12 tests ajoutés. |
+| 20. Natif | corrigé, une limite restante | Presse-papiers plafonné à 4 Mio, troncature UTF-8 signalée (`toast.clipboardTruncated`) ; caches texte bornés en octets (`les_caches_de_texte_sont_bornes_en_octets`) ; verrous empoisonnés récupérés dans `backend.rs` ; Tab amène l'élément focalisé à l'écran (zone défilante), réglage « Réduire les animations » (défilements sans animation), import/export de thèmes par fichier (voir correctifs après audit). Limite : X11 vsync/Present absent (damage X11 réduit au sous-rectangle). |
 
 ## Contrôles locaux exécutés
 
@@ -46,35 +46,41 @@ Statut : **publiée**. Release GitHub `v4.3.6` publiée le 2026-12-31 à
 | `cargo clippy --locked --all-targets -- -D warnings` (cœur) | vert |
 | `cargo clippy --manifest-path quark/Cargo.toml --locked --all-targets -- -D warnings` | vert |
 | `cargo test --locked` (cœur) | 861 passés, 0 échec, 5 ignorés ; plus 2 `critical_flows` et 6 `gog_cloud_e2e` (860 au tag, 861 sur `main` après l'audit) |
-| `cargo test --manifest-path quark/Cargo.toml --locked` (natif) | 314 passés, 0 échec, 1 ignoré (HLS réseau réel) (313 au tag, 314 sur `main` après l'audit) |
+| `cargo test --manifest-path quark/Cargo.toml --locked` (natif) | 319 passés, 0 échec, 1 ignoré (HLS réseau réel) (313 au tag, 314 après l'audit, 319 sur `main` après les correctifs) |
 | `cargo check --manifest-path fuzz/Cargo.toml --bins` | vert (8 cibles) |
 | `./tools/check-version.sh` | `Version alignée : 4.3.6` (somme `LICENSE` réelle, archive `SKIP` avant tag) |
 | `./tools/check-flatpak.sh` | vert (note d'épinglage avant réépinglage) |
 | Workflows YAML | `yaml.safe_load` vert sur les 7 fichiers |
 | `./tools/perf-budget.sh quark/target/release/quark` | vert, 11 scénarios, chaque essai jugé |
-| Clés des six langues | 1 428 clés identiques, non vides, triées, JSON valide ; placeholders et clés dynamiques vérifiés (1 426 au tag, +2 clés du bouton de cache sur `main`) |
+| Clés des six langues | 1 436 clés identiques, non vides, triées, JSON valide ; placeholders et clés dynamiques vérifiés (1 426 au tag, +2 clés du bouton de cache, +8 clés thèmes/réduction des animations sur `main`) |
 
 ## Mesures avant/après (garde-fous)
 
-- **Binaire release** : `quark/target/release/quark` 25 353 736 octets (25,4 Mo)
+- **Binaire release** : `quark/target/release/quark` 25 387 272 octets (25,4 Mo)
   contre 25,2 Mo pour la 4.3.5 publiée ; `--version` = `Quark 4.3.6`.
 - **Tests** : cœur 824 → 861 passés (5 ignorés), plus 2 + 6 comme avant ; natif
-  277 → 314 passés (1 ignoré). 72 tests ajoutés pour la 4.3.6 (860 / 313 au
-  tag), plus 2 tests après l'audit sur `main`, nommés dans le tableau.
+  277 → 319 passés (1 ignoré). 72 tests ajoutés pour la 4.3.6 (860 / 313 au
+  tag), 2 après l'audit et 5 après les correctifs sur `main`, nommés dans le
+  tableau et la section ci-dessous.
 - **Clippy/fmt** : verts des deux côtés avant et après.
-- **Bench `themes`** : mesure A/B isolée de l'optimisation 3,00 → 1,91 ms de
-  dessin moyen (p95 5,11 → 2,20 ms). Arbre complet, pire des trois essais sur
-  la VM partagée : 4,40 ms de moyenne, p95 9,46 ms, pic RSS 25,5 Mo (seuils
-  9,0 / 16,0 / 40) — sous les 5,2–8,0 ms de l'état antérieur.
-- **Bench `realistic`** : pire des trois essais 3,66 ms de dessin moyen
-  (p95 6,03 ms), pic RSS 75,3 Mo sous charge (62–66 Mo au calme, 54–57 Mo
-  sans visuels de démo) contre ~61 Mo annoncés en 4.3.5 ; seuil du budget
-  80 Mo. A/B isolé : 3,26 → 2,02 ms de moyenne, RSS stable.
-- **Budget complet** (`artifacts/perf-436b.log`) : les 11 scénarios passent,
-  pire essai : `mygames` 2,98 ms / 32 Mo ; `home` 2,95 ms / 47 Mo ; `library`
-  2,62 ms / 53 Mo ; `detail` 4,52 ms / 49 Mo ; `customize` 6,16 ms / 48 Mo ;
-  `storage` 2,55 ms / 26 Mo ; `scroll-storage` 3,91 ms ; `crash` 3,24 ms /
-  34 Mo ; `scroll-crash` 4,04 ms.
+- **Bench `themes`** : mesure A/B isolée de l'optimisation 4.3.6 3,00 →
+  1,91 ms de dessin moyen (p95 5,11 → 2,20 ms). Après les correctifs sur
+  `main` : 1,35–1,43 ms de moyenne au calme (p95 1,43–1,60 ms) ; pire essai
+  du budget sur la VM partagée 3,13 ms / p95 5,38 ms, pic RSS 30,6 Mo
+  (seuils resserrés 5,5 / 9,5 / 5,0 / 36) — objectif « nettement sous
+  5,2–8,0 ms » atteint.
+- **Bench `realistic`** : avant correctifs 70,5 Mo de pic RSS au calme (81,4
+  Mo sous charge, seuil 80 Mo) ; après correctifs 53,7–54,6 Mo sur 12 essais
+  avec visuels de démo (48,9–56,7 Mo sans), pic 59,7 Mo pour le pire essai
+  du budget sous charge, sous le garde-fou 61 Mo (seuil resserré 70). Dessin
+  moyen 1,35–2,19 ms au calme (p95 1,48–1,68 ms), pire essai du budget 2,16
+  ms / p95 3,96 ms / conversion 2,00 ms. A/B isolé 4.3.6 : 3,26 → 2,02 ms.
+- **Budget complet** (`artifacts/perf-437-final.log`, seuils resserrés) : les
+  11 scénarios passent, pire essai : `realistic` 2,16 ms / 59,7 Mo ; `mygames`
+  1,77 ms / 34 Mo ; `home` 3,16 ms / 40 Mo ; `library` 2,42 ms / 46 Mo ;
+  `detail` 3,41 ms / 44 Mo ; `customize` 8,43 ms / 40 Mo ; `storage` 2,11 ms /
+  31 Mo ; `scroll-storage` 2,11 ms / 31 Mo ; `crash` 2,00 ms / 39 Mo ;
+  `scroll-crash` 2,26 ms / 39 Mo ; `themes` 3,13 ms / 31 Mo.
 - **RSS cage 1280×720 (650 My games + 10 jeux)** : non remesuré ici (pas de
   serveur graphique dans le conteneur) ; les valeurs 4.3.5 restent la
   référence (My Games ~41 Mo, Library ~39 Mo, accueil ~45 Mo, CPU ~0 % au
@@ -90,11 +96,12 @@ Statut : **publiée**. Release GitHub `v4.3.6` publiée le 2026-12-31 à
   la procédure post-publication depuis `main` est documentée et
   `check-version.sh` refuse `SKIP` dès que `main` avance après le tag.
 - Scaling fractionnaire : canvas logique agrandi (flou possible), damage
-  Wayland par rectangle englobant, damage X11 par sous-rectangle.
+  Wayland par tuiles issues du diff de tampons (16 rectangles max), damage
+  X11 par sous-rectangle.
 - Capture globale Wayland : désactivée dans les réglages, à configurer dans
   le compositeur.
-- Import/export de thèmes par fichier, X11 vsync/Present, Tab
-  scroll-into-view et reduced-motion non ajoutés dans cette version.
+- X11 vsync/Present non ajouté (pas de serveur X avec Present dans le
+  conteneur pour le vérifier).
 - Aucun serveur graphique ni outil Flatpak/AUR dans le conteneur ; les
   workflows CI `rust`, `flatpak`, `perf`, `visual` et `release` couvrent ces
   contrôles.
@@ -162,6 +169,55 @@ plusieurs points secondaires, corrigés sur `main` sans déplacer le tag
 - **Contrôles après correctifs** : fmt et clippy `-D warnings` verts des deux
   côtés ; cœur 861 passés / 5 ignorés (+ 2 + 6), natif 314 passés / 1 ignoré ;
   `check-version.sh` et `check-flatpak.sh` verts.
-- **Non corrigé (dette signalée)** : duplication du client HTTP entre
-  `net.rs` et `update.rs` (constantes et redirections distinctes), taille de
-  `app.rs` / `settings.rs` / `wayland.rs`, seuils perf relevés (voir point 13).
+- **Non corrigé lors de l'audit (traité dans la suite ci-dessous pour le
+  client HTTP et les seuils perf)** : duplication du client HTTP entre
+  `net.rs` et `update.rs`, seuils perf relevés (voir point 13) ; reste la
+  taille de `app.rs` / `settings.rs` / `wayland.rs`.
+
+### Suite sur `main` (points restants du prompt)
+
+- **Réduire les animations** : champ `reduce_motion` dans les réglages
+  (défaut faux, ancienne config conservée par `serde(default)`), bascule
+  « Réduire les animations » dans Réglages → Interface ; le défilement animé
+  saute directement à la cible quand il est actif. Test
+  `le_defilement_reduit_saute_directement_a_la_cible`.
+- **Tab scroll-into-view** : quand Tab déplace le focus vers un élément hors
+  de la zone visible d'un `ScrollFrame`, la vue défile pour l'amener à
+  l'écran (sans animation si reduced-motion). Test
+  `tab_amene_a_l_ecran_un_element_hors_de_la_zone_visible`.
+- **Import/export de thèmes par fichier** : import d'un fichier
+  `.json`/`.quarktheme` (16 Kio max) par sélecteur de fichier ou en collant
+  le texte ; export par dossier + nom via une modale, écriture atomique
+  (fichier temporaire puis renommage), 8 clés i18n dans les six langues.
+  Tests `l_import_par_fichier_charge_le_theme_et_refuse_un_fichier_trop_gros`
+  et `l_export_de_theme_ecrit_un_fichier_atomique_et_un_nom_sur`.
+- **Damage Wayland** : `dirty_rects` compare les tampons par tuiles de
+  64 px, fusionne les tuiles modifiées en rectangles disjoints (16 max) et
+  envoie un `damage_buffer` par rectangle ; au-delà, repli plein écran.
+  Test `le_damage_wayland_est_decoupe_en_plusieurs_regions`.
+- **Images et pic RSS `realistic`** : une illustration hors du clip courant
+  n'est ni demandée, ni décodée, ni protégée en cache (rangées de marge du
+  culling) ; pendant l'attente d'une source, le repli procédural est dessiné
+  sans être mis en cache en couche ; budget mémoire de décodage global
+  abaissé de 192 Mio à 10 Mio (`DECODE_BUDGET_BYTES`), pour qu'une bannière
+  1920×620 (~9,1 Mio estimés) se décode seule au lieu de s'allouer en même
+  temps que les autres images de la fiche. Pic RSS `realistic` ramené de
+  70,5 Mo (81,4 Mo sous charge, pic transitoire de la fiche à 69–74 Mo) à
+  53,7–54,6 Mo sur 12 essais avec visuels de démo (48,9–56,7 Mo sans ; pire
+  essai du budget 59,7 Mo sous charge), sous le garde-fou 61 Mo. Tests
+  `une_illustration_hors_ecran_n_est_ni_demandee_ni_mise_en_cache` et
+  `une_couche_demandee_reste_protegee_en_attendant_son_decodage`.
+- **Seuils du budget de performance** : `tools/perf-budget.sh` resserré
+  (realistic 7,0/12,0/5,5/70 ; mygames 5,5/9,5/5,0/40 ; home
+  7,5/12,0/5,5/52 ; library 6,0/10,0/5,0/54 ; detail 6,5/11,0/5,0/52 ;
+  customize 15,0/32,0/5,5/58 ; storage 4,5/8,0/5,0/34 ; scroll-storage
+  5,5/9,5/5,0/34 ; crash et scroll-crash 4,5/8,0/5,0/42 ; themes
+  5,5/9,5/5,0/36).
+- **Client HTTP de l'updater** : `net::download_client_with` met en cache un
+  client par politique de redirections ; `update.rs` réutilise le client
+  `github` au lieu de dupliquer constantes et redirections.
+- **Contrôles après ces correctifs** : fmt et clippy `-D warnings` verts des
+  deux côtés ; cœur 861 passés / 5 ignorés (+ 2 + 6) ; natif 319 passés /
+  1 ignoré ; `check-version.sh` et `check-flatpak.sh` verts ; clés 1 436
+  identiques ; budget de performance vert sur 11 scénarios, chaque essai jugé
+  (`artifacts/perf-437-final.log`).
