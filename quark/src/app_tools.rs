@@ -4,7 +4,7 @@
 use crate::app::{
     App, ConfirmAction, ConfirmState, ExportKind, ExportPathState, InstallerState, Modal,
     PickPurpose, PickTarget, PrefixJobKind, ProfileImportState, ProtonModalState, ScanState,
-    SiteSearchState, WINETRICKS_VERBS,
+    SiteSearchState, ThemeExportState, WINETRICKS_VERBS,
 };
 use crate::extra_catalog::{self, CatalogEvent, RecompPhase, SiteHit};
 use crate::extra_maintenance::{self, MaintenanceEvent};
@@ -460,6 +460,110 @@ impl App {
             _ => return,
         };
         self.open_pick_file(PickPurpose::Folder(target), start);
+    }
+
+    // -----------------------------------------------------------------------
+    // Thèmes : import et export par fichier
+    // -----------------------------------------------------------------------
+
+    /// Ouvre le sélecteur de fichier pour importer un thème JSON.
+    pub fn open_theme_import_picker(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let directory = config::data_dir().join("exports");
+        let start = directory.is_dir().then_some(directory);
+        self.open_pick_file(PickPurpose::Exe(PickTarget::ThemeImport), start);
+    }
+
+    /// Prépare l'export d'un thème personnalisé vers un fichier JSON.
+    pub fn open_theme_export_file(&mut self, id: &str) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(custom) = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .find(|custom| custom.id == id)
+        else {
+            return;
+        };
+        let filename = theme_export_filename(&custom.id);
+        let directory = config::data_dir().join("exports");
+        self.modal = Some(Modal::ThemeExport(ThemeExportState {
+            theme_id: custom.id.clone(),
+            filename: filename.clone(),
+            value: directory.join(&filename).display().to_string(),
+            error: None,
+        }));
+    }
+
+    pub fn pick_theme_export_folder(&mut self) {
+        let Some(Modal::ThemeExport(state)) = self.modal.as_ref() else {
+            return;
+        };
+        let target = PickTarget::ThemeExportDir(state.filename.clone());
+        let directory = config::data_dir().join("exports");
+        let start = directory.is_dir().then_some(directory);
+        self.open_pick_file(PickPurpose::Folder(target), start);
+    }
+
+    pub fn confirm_theme_export(&mut self) {
+        let Some(Modal::ThemeExport(state)) = self.modal.take() else {
+            return;
+        };
+        let Some(custom) = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .find(|custom| custom.id == state.theme_id)
+            .cloned()
+        else {
+            self.modal = Some(Modal::ThemeExport(ThemeExportState {
+                error: Some(tr("toast.error").to_string()),
+                ..state
+            }));
+            return;
+        };
+        let value = config::expand_tilde(state.value.trim());
+        let expanded = Path::new(&value);
+        if value.trim().is_empty() {
+            self.modal = Some(Modal::ThemeExport(ThemeExportState {
+                error: Some(tr("theme.pathRequired").to_string()),
+                ..state
+            }));
+            return;
+        }
+        if let Some(parent) = expanded.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            self.modal = Some(Modal::ThemeExport(ThemeExportState {
+                error: Some(format!("{} : {error}", tr("toast.error"))),
+                ..state
+            }));
+            return;
+        }
+        match write_theme_file(expanded, &custom.to_json_pretty()) {
+            Ok(()) => self.toast(
+                tf(
+                    "theme.exportedFile",
+                    &[("path", &expanded.display().to_string())],
+                ),
+                false,
+            ),
+            Err(error) => {
+                self.modal = Some(Modal::ThemeExport(ThemeExportState {
+                    error: Some(error),
+                    ..state
+                }));
+            }
+        }
     }
 
     pub fn open_profile_import_picker(&mut self) {
@@ -1539,5 +1643,84 @@ impl App {
             self.library.settings.extension_sources.clone(),
             uid.to_string(),
         );
+    }
+}
+
+/// Nom de fichier sûr pour un thème exporté : identifiant réduit aux lettres,
+/// chiffres, tirets et soulignés, suivi de l'extension `.quarktheme`.
+fn theme_export_filename(id: &str) -> String {
+    let mut stem = String::new();
+    let mut last_dash = false;
+    for ch in id.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            stem.push(ch);
+            last_dash = false;
+        } else if !last_dash {
+            stem.push('-');
+            last_dash = true;
+        }
+    }
+    let stem = stem.trim_matches('-');
+    format!(
+        "{}.quarktheme",
+        if stem.is_empty() { "quark-theme" } else { stem }
+    )
+}
+
+/// Écrit un fichier de thème de façon atomique : fichier temporaire voisin,
+/// puis renommage, pour ne jamais laisser un export tronqué.
+fn write_theme_file(path: &Path, json: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("theme");
+    let temp_name = format!(".{file_name}.tmp-{}", std::process::id());
+    let temp = match parent {
+        Some(parent) => parent.join(temp_name),
+        None => PathBuf::from(temp_name),
+    };
+    std::fs::write(&temp, json.as_bytes()).map_err(|error| error.to_string())?;
+    if let Err(error) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn l_export_de_theme_ecrit_un_fichier_atomique_et_un_nom_sur() {
+        assert_eq!(
+            theme_export_filename("custom:mon theme!"),
+            "custom-mon-theme.quarktheme"
+        );
+        assert_eq!(theme_export_filename("///"), "quark-theme.quarktheme");
+        let dir = std::env::temp_dir().join(format!(
+            "quark-theme-export-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(theme_export_filename("custom:mon theme!"));
+        write_theme_file(&path, "{\"a\":1}").unwrap();
+        write_theme_file(&path, "{\"a\":2}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":2}");
+        // Aucun fichier temporaire ne reste après un export réussi.
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path() != path)
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

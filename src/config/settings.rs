@@ -151,6 +151,11 @@ pub struct Settings {
     /// fenêtre est agrandie ou en plein écran).
     #[serde(default = "default_true")]
     pub rounded_corners: bool,
+    /// Réduit les animations de l'interface : le défilement lissé est
+    /// remplacé par un saut direct (accessibilité, équivalent de
+    /// `prefers-reduced-motion`). Faux par défaut.
+    #[serde(default)]
+    pub reduce_motion: bool,
     /// Position mémorisée du curseur de volume des bandes-annonces (0 à 1).
     pub media_volume: f32,
     /// Largeur de la colonne de gauche, en pixels logiques.
@@ -363,6 +368,7 @@ impl Default for Settings {
             my_games_list: true,
             ui_compact: true,
             rounded_corners: true,
+            reduce_motion: false,
             media_volume: 0.8,
             sidebar_width: 252.0,
             grid_tile_width: 144.0,

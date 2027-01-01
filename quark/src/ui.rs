@@ -160,6 +160,9 @@ pub struct Focusable {
     pub kind: FocusKind,
     /// Contenu actuel d'un champ (pour initialiser le clavier à l'écran).
     pub text: Option<String>,
+    /// Zone visible (découpage) quand l'élément a été enregistré : sous Tab,
+    /// sert à retrouver la zone défilante qui doit amener l'élément à l'écran.
+    pub clip: Rect,
 }
 
 /// Capture des touches de navigation par le mode Deck.
@@ -277,6 +280,10 @@ struct Popup {
 struct ScrollFrame {
     clip: Rect,
     clip_radius: f32,
+    /// Bornes verticales du contenu de la zone, en coordonnées écran : un
+    /// élément situé entre elles est atteignable au clavier même hors écran.
+    content_top: f32,
+    content_bottom: f32,
 }
 
 /// Animation de défilement lissée d'une zone : `current` est la position
@@ -332,6 +339,11 @@ pub struct Ui {
     /// Intervalle de rafraîchissement de l'affichage, pour cadencer les
     /// animations sur le balayage du compositeur (60, 120 Hz…).
     frame_interval: Duration,
+    /// Réduit les animations : le défilement saute directement à la cible.
+    reduce_motion: bool,
+    /// Élément qui vient de recevoir le focus au clavier : la zone défilante
+    /// qui le contient le ramène dans sa partie visible à l'image suivante.
+    scroll_focus: Option<Focusable>,
     started: Instant,
     animating: bool,
     escape_closes: bool,
@@ -429,6 +441,8 @@ impl Ui {
             pending_tooltip: None,
             deadlines: Vec::new(),
             frame_interval: Duration::from_nanos(16_666_667),
+            reduce_motion: false,
+            scroll_focus: None,
             started: Instant::now(),
             animating: false,
             escape_closes: false,
@@ -516,13 +530,24 @@ impl Ui {
         self.wake();
     }
 
-    /// Ajoute un élément atteignable s'il est visible dans la zone découpée.
+    /// Ajoute un élément atteignable s'il est visible dans la zone découpée,
+    /// ou s'il appartient au contenu d'une zone défilante (Tab le ramène alors
+    /// à l'écran au lieu de l'ignorer).
     pub fn register_focusable(&mut self, id: &str, rect: Rect, kind: FocusKind) {
         if !self.interactive || self.popup_covering || rect.w <= 1.0 || rect.h <= 1.0 {
             return;
         }
         let clip = self.canvas.clip();
-        if !clip.contains(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0) {
+        let (cx, cy) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        let visible = clip.contains(cx, cy);
+        let in_scroll = !visible
+            && cx >= clip.x
+            && cx <= clip.right()
+            && self
+                .scroll_stack
+                .last()
+                .is_some_and(|frame| cy >= frame.content_top && cy <= frame.content_bottom);
+        if !visible && !in_scroll {
             return;
         }
         if self.tab_focus.as_deref() == Some(id) {
@@ -536,6 +561,7 @@ impl Ui {
             rect,
             kind,
             text: None,
+            clip,
         });
     }
 
@@ -615,8 +641,12 @@ impl Ui {
             None if forward => 0,
             None => order.len() - 1,
         };
-        let next_id = order[index].id.clone();
-        let next_kind = order[index].kind;
+        let next = order[index].clone();
+        // La zone défilante qui contient la nouvelle cible l'amènera à l'écran
+        // à l'image suivante si elle est hors de sa partie visible.
+        self.scroll_focus = Some(next.clone());
+        let next_id = next.id;
+        let next_kind = next.kind;
         match next_kind {
             FocusKind::Field => {
                 self.tab_focus = None;
@@ -905,6 +935,12 @@ impl Ui {
 
     pub fn request_redraw_in(&mut self, delay: Duration) {
         self.deadlines.push(Instant::now() + delay);
+    }
+
+    /// Coupe les animations non essentielles (défilement lissé) : la
+    /// position suit la cible sans transition, comme `prefers-reduced-motion`.
+    pub fn set_reduce_motion(&mut self, value: bool) {
+        self.reduce_motion = value;
     }
 
     /// Règle la cadence des animations sur celle de l'affichage.
@@ -3063,10 +3099,17 @@ impl Ui {
             let next = (anim.target + delta).clamp(0.0, max);
             if (next - anim.target).abs() > 0.001 {
                 anim.target = next;
-                if !anim.active {
-                    anim.last_tick = now;
+                if self.reduce_motion {
+                    // Animations réduites : aucun tween, la position saute
+                    // directement à la nouvelle cible.
+                    anim.current = next;
+                    anim.active = false;
+                } else {
+                    if !anim.active {
+                        anim.last_tick = now;
+                    }
+                    anim.active = true;
                 }
-                anim.active = true;
             }
         }
         anim.target = anim.target.clamp(0.0, max);
@@ -3128,6 +3171,26 @@ impl Ui {
     ) -> f32 {
         let now = Instant::now();
         let max_scroll = (content_height - rect.h).max(0.0);
+        // Tab : la zone qui contient l'élément nouvellement focalisé le ramène
+        // dans sa partie visible (saut direct, sans animation).
+        if let Some(target) = self.scroll_focus.clone() {
+            let viewport = self.canvas.clip().intersect(rect);
+            if target.clip == viewport {
+                let top = rect.y + 12.0;
+                let bottom = rect.bottom() - 12.0;
+                let mut next = *scroll;
+                if target.rect.bottom() > bottom {
+                    next += target.rect.bottom() - bottom;
+                } else if target.rect.y < top {
+                    next -= top - target.rect.y;
+                }
+                let next = next.clamp(0.0, max_scroll);
+                if (next - *scroll).abs() > 0.01 {
+                    *scroll = next;
+                }
+                self.scroll_focus = None;
+            }
+        }
         let hovered = self.interactive
             && !self.popup_covering
             && self
@@ -3193,6 +3256,8 @@ impl Ui {
         self.scroll_stack.push(ScrollFrame {
             clip: previous_clip,
             clip_radius: previous_radius,
+            content_top: rect.y - *scroll,
+            content_bottom: rect.y - *scroll + content_height,
         });
         // Une zone défilante imbriquée ne peut pas déborder de son parent ;
         // le rayon d'arrondi du clip parent est conservé.
@@ -3310,6 +3375,9 @@ impl Ui {
             // modale fermée) : le focus clavier est abandonné.
             self.tab_focus = None;
         }
+        // Une cible de défilement non consommée par une zone défilante de
+        // cette image est périmée (vue changée, élément disparu).
+        self.scroll_focus = None;
         if self.focus.is_some() && !self.focus_seen && self.focus == self.focus_at_begin {
             // Le champ focalisé n'est plus affiché (changement de vue, modale
             // fermée) : on rend le focus au lieu de capturer la saisie.
@@ -3915,6 +3983,7 @@ mod tests {
             rect: Rect::new(x, y, 100.0, 40.0),
             kind: FocusKind::Button,
             text: None,
+            clip: Rect::new(0.0, 0.0, 800.0, 600.0),
         };
         let list = vec![
             item("haut-gauche", 0.0, 0.0),
@@ -4115,5 +4184,86 @@ mod tests {
         ui.end_frame();
         assert!(ui.tab_focus.is_none());
         assert!(!ui.take_remaining_keys().is_empty());
+    }
+
+    #[test]
+    fn le_defilement_reduit_saute_directement_a_la_cible() {
+        let mut ui = test_ui();
+        ui.set_reduce_motion(true);
+        let mut scroll = 0.0_f32;
+        let t0 = Instant::now();
+        ui.scroll_step_at("scroll:zone", &mut scroll, 800.0, 112.0, t0);
+        assert_eq!(scroll, 112.0);
+        assert!(ui.next_deadline().is_none(), "aucun tween à animer");
+        let value = ui.scroll_step_at("scroll:zone", &mut scroll, 800.0, 112.0, t0);
+        assert_eq!(value, 224.0);
+        assert_eq!(scroll, 224.0);
+        assert!(ui.next_deadline().is_none());
+        // Les bornes restent respectées.
+        ui.scroll_step_at("scroll:zone", &mut scroll, 800.0, 10_000.0, t0);
+        assert_eq!(scroll, 800.0);
+    }
+
+    #[test]
+    fn tab_amene_a_l_ecran_un_element_hors_de_la_zone_visible() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let rect = Rect::new(10.0, 10.0, 300.0, 200.0);
+        let mut scroll = 0.0_f32;
+        let draw = |ui: &mut Ui, scroll: &mut f32| {
+            ui.begin_frame(800, 600, theme.clone());
+            let top_y = ui.begin_scroll("zone", rect, 1000.0, scroll);
+            let _ = ui.button(
+                "haut",
+                Rect::new(20.0, top_y + 20.0, 120.0, 36.0),
+                "Haut",
+                ButtonStyle::Primary,
+            );
+            let _ = ui.button(
+                "bas",
+                Rect::new(20.0, top_y + 700.0, 120.0, 36.0),
+                "Bas",
+                ButtonStyle::Primary,
+            );
+            ui.end_scroll(rect, 1000.0, *scroll);
+            ui.end_frame();
+        };
+        draw(&mut ui, &mut scroll);
+        // Le bouton hors écran reste dans l'ordre de tabulation.
+        assert!(ui.focusables.iter().any(|item| item.id == "bas"));
+        // Tab depuis rien : premier élément visible (haut), aucun défilement.
+        ui.queue_event(key_event(Key::Tab, false, false));
+        draw(&mut ui, &mut scroll);
+        assert_eq!(ui.tab_focus.as_deref(), Some("haut"));
+        assert_eq!(scroll, 0.0);
+        // Tab suivant : le bouton du bas, hors écran, est amené dans la zone.
+        ui.queue_event(key_event(Key::Tab, false, false));
+        draw(&mut ui, &mut scroll);
+        assert_eq!(ui.tab_focus.as_deref(), Some("bas"));
+        assert!(scroll > 0.0, "scroll = {scroll}");
+        let bas = ui
+            .focusables
+            .iter()
+            .find(|item| item.id == "bas")
+            .expect("bouton bas dessiné");
+        assert!(
+            bas.rect.y >= rect.y && bas.rect.bottom() <= rect.bottom(),
+            "bouton bas hors zone : {:?}",
+            bas.rect
+        );
+        // Maj+Tab revient au bouton du haut, ramené lui aussi à l'écran.
+        ui.queue_event(key_event(Key::Tab, false, true));
+        draw(&mut ui, &mut scroll);
+        assert_eq!(ui.tab_focus.as_deref(), Some("haut"));
+        let haut = ui
+            .focusables
+            .iter()
+            .find(|item| item.id == "haut")
+            .expect("bouton haut dessiné");
+        assert!(
+            haut.rect.y >= rect.y && haut.rect.bottom() <= rect.bottom(),
+            "bouton haut hors zone : {:?}",
+            haut.rect
+        );
     }
 }

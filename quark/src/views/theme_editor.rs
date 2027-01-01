@@ -12,8 +12,8 @@ use crate::text::{FontFamily, Weight};
 use crate::theme::{self, Theme};
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
 use quark::config::{
-    CUSTOM_THEME_VERSION, CustomTheme, MAX_CUSTOM_THEME_LABEL, normalize_hex_color,
-    unique_custom_theme_id,
+    CUSTOM_THEME_VERSION, CustomTheme, MAX_CUSTOM_THEME_BYTES, MAX_CUSTOM_THEME_LABEL,
+    normalize_hex_color, unique_custom_theme_id,
 };
 use std::collections::BTreeMap;
 
@@ -182,6 +182,26 @@ impl ThemeEditorState {
         self.importing = false;
         self.import_text.clear();
         self.error = None;
+    }
+
+    /// Lit un fichier de thème JSON (ou `.quarktheme`, 16 Kio maximum) et le
+    /// charge dans l'éditeur, comme un import par texte collé.
+    pub fn import_file(&mut self, path: &std::path::Path) -> Result<(), String> {
+        use std::io::Read as _;
+        let file = std::fs::File::open(path)
+            .map_err(|error| format!("{} : {error}", tr("toast.error")))?;
+        let mut bytes = Vec::new();
+        file.take((MAX_CUSTOM_THEME_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("{} : {error}", tr("toast.error")))?;
+        if bytes.len() > MAX_CUSTOM_THEME_BYTES {
+            return Err(format!(
+                "Fichier trop volumineux (maximum {MAX_CUSTOM_THEME_BYTES} octets)."
+            ));
+        }
+        let custom = CustomTheme::from_json(&String::from_utf8_lossy(&bytes))?;
+        self.load_imported(custom);
+        Ok(())
     }
 
     /// Thème d'aperçu : reprend les champs valides et ignore les autres.
@@ -664,10 +684,24 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
             tr("x.cancel"),
             ButtonStyle::Secondary,
         );
+        let file_label = tr("theme.importFile");
+        let file_w = (ui.measure(file_label, 13.0, Weight::Medium) + 40.0).max(140.0);
+        let file_clicked = ui.button(
+            "theme.import.file",
+            Rect::new(inner_x, footer_y, file_w, 36.0),
+            file_label,
+            ButtonStyle::Secondary,
+        );
         if closed || cancel {
             state.importing = false;
             state.import_text.clear();
             state.error = None;
+        } else if file_clicked {
+            // Le sélecteur de fichier garde la modale ouverte : le thème lu
+            // remplit l'éditeur comme un import par texte collé.
+            app.modal = Some(Modal::ThemeEditor(state));
+            app.open_theme_import_picker();
+            return;
         } else if import_clicked {
             match CustomTheme::from_json(&state.import_text) {
                 Ok(custom) => {
@@ -1216,5 +1250,54 @@ mod tests {
         let data = pixmap.data();
         assert_eq!(data[(38 * 180 + 90) * 4 + 3], 255, "centre opaque");
         assert_eq!(data[3], 0, "coin transparent");
+    }
+
+    #[test]
+    fn l_import_par_fichier_charge_le_theme_et_refuse_un_fichier_trop_gros() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-theme-import-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let imported = CustomTheme {
+            id: "custom:partage".to_string(),
+            label: "Partagé".to_string(),
+            author: "Ami".to_string(),
+            license: "CC0".to_string(),
+            base: "gruvbox_dark".to_string(),
+            colors: [("--accent".to_string(), "#F80".to_string())].into(),
+            ..CustomTheme::default()
+        };
+        let path = dir.join("partage.quarktheme");
+        std::fs::write(&path, imported.to_json_pretty()).unwrap();
+        let mut state = ThemeEditorState::importing(44.0);
+        state.import_file(&path).unwrap();
+        assert!(!state.importing);
+        assert!(state.import_text.is_empty());
+        assert!(state.editing.is_none());
+        assert_eq!(state.label, "Partagé");
+        assert_eq!(state.author, "Ami");
+        assert_eq!(state.license, "CC0");
+        let accent = state
+            .colors
+            .iter()
+            .find(|(key, _)| *key == "--accent")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(accent, Some("#ff8800"));
+        // Un fichier trop gros est refusé avant lecture complète.
+        let big = dir.join("gros.quarktheme");
+        std::fs::write(&big, "x".repeat(MAX_CUSTOM_THEME_BYTES + 1)).unwrap();
+        let error = state.import_file(&big).unwrap_err();
+        assert!(error.contains("trop volumineux"), "{error}");
+        // Un contenu invalide est signalé sans toucher au thème chargé.
+        let broken = dir.join("casse.json");
+        std::fs::write(&broken, "{pas un theme}").unwrap();
+        assert!(state.import_file(&broken).is_err());
+        assert_eq!(state.label, "Partagé");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

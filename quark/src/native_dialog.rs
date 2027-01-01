@@ -27,6 +27,8 @@ pub enum PickTarget {
     InstallerExe(String),
     LudusaviExportDir,
     StorageMoveDir(String),
+    ThemeImport,
+    ThemeExportDir(String),
 }
 
 pub enum PickPurpose {
@@ -65,9 +67,13 @@ impl Request {
                 tr("profile.importMigration").to_string()
             }
             PickPurpose::Exe(PickTarget::ExtensionFile) => tr("ext.import").to_string(),
+            PickPurpose::Exe(PickTarget::ThemeImport) => tr("theme.importTitle").to_string(),
             PickPurpose::Exe(_) => tr("picker.chooseExe").to_string(),
             PickPurpose::Folder(PickTarget::StorageMoveDir(_)) => {
                 tr("storage.pickMoveDir").to_string()
+            }
+            PickPurpose::Folder(PickTarget::ThemeExportDir(_)) => {
+                tr("theme.exportFileTitle").to_string()
             }
             PickPurpose::Folder(_) => tr("saves.pickFolder").to_string(),
         };
@@ -88,6 +94,10 @@ impl Request {
             PickPurpose::Exe(PickTarget::ExtensionFile) => Some(Filter {
                 name: "Manifeste JSON",
                 patterns: "*.json",
+            }),
+            PickPurpose::Exe(PickTarget::ThemeImport) => Some(Filter {
+                name: "Thème Quark",
+                patterns: "*.json *.quarktheme",
             }),
             _ => None,
         };

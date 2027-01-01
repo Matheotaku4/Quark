@@ -593,6 +593,7 @@ fn run_windowed(
                 dirty = true;
             }
             ui.set_frame_interval(window.frame_interval());
+            ui.set_reduce_motion(app.library.settings.reduce_motion);
             app.window_focused = window.is_focused();
             // Le mode de sortie Wayland peut arriver après la configuration
             // initiale : on applique le profil d'affichage dès qu'il change.
@@ -828,8 +829,10 @@ fn run_windowed(
                     // les traits légèrement flous. Un rendu natif en pixels
                     // physiques demanderait de convertir chaque vue. Le damage
                     // envoyé au compositeur couvre les pixels modifiés :
-                    // rectangle englobant par diff de tampons en Wayland,
-                    // sous-rectangle modifié en X11.
+                    // en Wayland, diff de tampons découpé en tuiles 64 px
+                    // fusionnées en rectangles disjoints (repli plein écran
+                    // au-delà de 16 rectangles) ; en X11, sous-rectangle
+                    // modifié.
                     if argb {
                         if phys_w == logical_w && phys_h == logical_h {
                             ui.canvas.write_argb_into(target);

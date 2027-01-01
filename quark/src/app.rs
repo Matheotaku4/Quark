@@ -736,6 +736,16 @@ pub struct ExportPathState {
     pub error: Option<String>,
 }
 
+/// Modale d'export d'un thème personnalisé vers un fichier JSON.
+pub struct ThemeExportState {
+    /// Identifiant du thème à retrouver dans les réglages au moment d'écrire.
+    pub theme_id: String,
+    /// Nom de fichier proposé quand un dossier est choisi.
+    pub filename: String,
+    pub value: String,
+    pub error: Option<String>,
+}
+
 pub struct MetadataSearchState {
     pub game_id: String,
     pub kind: MetadataSearchKind,
@@ -815,6 +825,8 @@ pub enum Modal {
     CrashDoctor,
     /// Éditeur visuel d'un thème personnalisé (création ou modification).
     ThemeEditor(Box<ThemeEditorState>),
+    /// Export d'un thème personnalisé vers un fichier JSON.
+    ThemeExport(ThemeExportState),
 }
 
 /// État partagé du Crash Doctor : onglet des réglages et modale.
@@ -4703,6 +4715,23 @@ impl App {
             }
             PickTarget::MigrationImport => {
                 self.import_migration(Path::new(&value));
+            }
+            PickTarget::ThemeImport => {
+                let path = Path::new(&value);
+                let result = match self.modal.as_mut() {
+                    Some(Modal::ThemeEditor(state)) => state.import_file(path),
+                    _ => Err(tr("theme.importTitle").to_string()),
+                };
+                match result {
+                    Ok(()) => self.toast(tr("theme.imported"), false),
+                    Err(error) => self.toast(&error, true),
+                }
+            }
+            PickTarget::ThemeExportDir(filename) => {
+                if let Some(Modal::ThemeExport(state)) = self.modal.as_mut() {
+                    state.value = Path::new(&value).join(&filename).display().to_string();
+                    state.error = None;
+                }
             }
             PickTarget::LudusaviExportDir => {
                 if let Some(backup_id) = self.restore_export_id.take()

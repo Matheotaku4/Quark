@@ -1345,6 +1345,93 @@ pub fn draw_export_path(ui: &mut Ui, app: &mut App, full: Rect) {
 }
 
 // ---------------------------------------------------------------------------
+// Export d'un thème vers un fichier
+// ---------------------------------------------------------------------------
+
+pub fn draw_theme_export(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::ThemeExport(mut state)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let rect = panel_rect(ui, full, 650.0, 280.0);
+    let mut closed = modal_header(ui, rect, tr("theme.exportFileTitle"));
+    let x = rect.x + 26.0;
+    let w = rect.w - 52.0;
+    ui.paragraph(
+        tr("theme.exportFileHint"),
+        x,
+        rect.y + 64.0,
+        w,
+        12.0,
+        Weight::Regular,
+        theme.text_dim,
+        18.0,
+        2,
+    );
+    let field_w = w - 112.0;
+    ui.field(
+        "theme.export.path",
+        Rect::new(x, rect.y + 110.0, field_w, 38.0),
+        &mut state.value,
+        "~/quark-theme.quarktheme",
+    );
+    let mut browse = false;
+    if ui.button(
+        "theme.export.browse",
+        Rect::new(x + field_w + 8.0, rect.y + 110.0, 104.0, 38.0),
+        tr("add.browse"),
+        ButtonStyle::Secondary,
+    ) {
+        browse = true;
+    }
+    if let Some(error) = &state.error {
+        ui.text_ellipsis(
+            Rect::new(x, rect.y + 158.0, w, 20.0),
+            0.0,
+            &format!("{} : {error}", tr("toast.error")),
+            11.5,
+            Weight::Medium,
+            theme.danger,
+        );
+    }
+
+    let buttons_y = rect.bottom() - 58.0;
+    let mut confirm = false;
+    if ui.button(
+        "theme.export.cancel",
+        Rect::new(
+            rect.right() - 26.0 - 150.0 - 10.0 - 104.0,
+            buttons_y,
+            104.0,
+            38.0,
+        ),
+        tr("x.cancel"),
+        ButtonStyle::Secondary,
+    ) {
+        closed = true;
+    }
+    if ui.button(
+        "theme.export.ok",
+        Rect::new(rect.right() - 26.0 - 150.0, buttons_y, 150.0, 38.0),
+        tr("theme.exportFile"),
+        ButtonStyle::Primary,
+    ) {
+        confirm = true;
+    }
+    if confirm {
+        app.modal = Some(Modal::ThemeExport(state));
+        app.confirm_theme_export();
+    } else if browse {
+        app.modal = Some(Modal::ThemeExport(state));
+        app.pick_theme_export_folder();
+    } else if closed {
+        app.modal = None;
+    } else {
+        app.modal = Some(Modal::ThemeExport(state));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Recherche de métadonnées (Steam / RAWG)
 // ---------------------------------------------------------------------------
 

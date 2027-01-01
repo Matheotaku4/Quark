@@ -1543,6 +1543,9 @@ fn une_ancienne_configuration_est_sauvegardee_avant_migration() {
     assert!(lib.load_error.is_none(), "{:?}", lib.load_error);
     assert_eq!(lib.settings.schema_version, 3);
     assert!(lib.settings.rounded_corners);
+    // Réglage ajouté après la 4.3.6 : une configuration ancienne reste lisible
+    // et prend la valeur par défaut (animations normales).
+    assert!(!lib.settings.reduce_motion);
     assert!(lib.settings.onboarding_done);
     assert!(lib.settings.defaults_migrated);
     assert!(lib.settings.prefix_defaults_migrated);

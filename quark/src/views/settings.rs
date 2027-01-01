@@ -998,14 +998,84 @@ fn theme_gallery_items(app: &App) -> std::rc::Rc<Vec<(ThemeEntry, Option<String>
     })
 }
 
+/// Actions de la carte des thèmes, dans l'ordre d'affichage : (clé, largeur).
+fn theme_action_buttons(ui: &Ui, custom_active: bool) -> Vec<(&'static str, f32)> {
+    let mut items = vec![(
+        "new",
+        button_w(
+            ui,
+            tr("theme.new"),
+            ButtonStyle::Secondary,
+            Some(Icon::Plus),
+        ),
+    )];
+    if custom_active {
+        items.push((
+            "edit",
+            button_w(
+                ui,
+                tr("theme.edit"),
+                ButtonStyle::Secondary,
+                Some(Icon::Edit),
+            ),
+        ));
+        items.push((
+            "delete",
+            button_w(
+                ui,
+                tr("theme.delete"),
+                ButtonStyle::Secondary,
+                Some(Icon::Trash),
+            ),
+        ));
+    }
+    items.push((
+        "importJson",
+        button_w(ui, tr("theme.importJson"), ButtonStyle::Secondary, None),
+    ));
+    if custom_active {
+        items.push((
+            "exportJson",
+            button_w(ui, tr("theme.exportJson"), ButtonStyle::Secondary, None),
+        ));
+        items.push((
+            "exportCss",
+            button_w(ui, tr("theme.exportCss"), ButtonStyle::Secondary, None),
+        ));
+        items.push((
+            "exportFile",
+            button_w(ui, tr("theme.exportFile"), ButtonStyle::Secondary, None),
+        ));
+    }
+    items
+}
+
+/// Hauteur de la rangée (ou des rangées) d'actions des thèmes : les boutons
+/// passent à la ligne quand la carte est étroite.
+fn theme_actions_height(ui: &Ui, app: &App, w: f32) -> f32 {
+    let custom_active = app
+        .library
+        .settings
+        .custom_themes
+        .iter()
+        .any(|custom| custom.id == app.library.settings.theme);
+    let widths: Vec<f32> = theme_action_buttons(ui, custom_active)
+        .into_iter()
+        .map(|(_, width)| width)
+        .collect();
+    flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H).1
+}
+
 fn lang_theme_h(ui: &Ui, app: &App, w: f32) -> f32 {
     let count = theme_gallery_items(app).len();
     let tg = theme_gallery(w, count);
-    let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height + 10.0 + SMALL_BTN_H + 6.0;
+    let actions_h = theme_actions_height(ui, app, w);
+    let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height + 10.0 + actions_h + 6.0;
     header_h(ui, w, "")
         + row_h(ui, w, "", ROW_CTL_H)
         + rh_theme
         + row_h(ui, w, tr("settings.roundedCornersHint"), 22.0)
+        + row_h(ui, w, tr("settings.reduceMotionHint"), 22.0)
         + CPB
 }
 
@@ -1161,7 +1231,9 @@ fn card_lang_theme(
         app.change_theme(&id);
     }
     // Actions sur les thèmes : création depuis le thème actif, édition ou
-    // suppression d'un thème personnalisé actif.
+    // suppression d'un thème personnalisé actif, import/export par fichier ou
+    // par presse-papiers. Les boutons passent à la ligne si la carte est
+    // étroite.
     let actions_y = grid_top + tg.height + 10.0;
     let active_custom = app
         .library
@@ -1170,97 +1242,118 @@ fn card_lang_theme(
         .iter()
         .find(|custom| custom.id == active_id)
         .cloned();
-    let mut ax = x + CPX;
-    let new_label = tr("theme.new");
-    let new_w = button_w(ui, new_label, ButtonStyle::Secondary, Some(Icon::Plus));
-    if ui.button_icon(
-        "settings.theme.new",
-        Rect::new(ax, actions_y, new_w, SMALL_BTN_H),
-        Icon::Plus,
-        new_label,
-        ButtonStyle::Secondary,
-    ) {
-        app.open_theme_editor_new();
-    }
-    ax += new_w + 8.0;
-    if let Some(custom) = &active_custom {
-        let edit_label = tr("theme.edit");
-        let edit_w = button_w(ui, edit_label, ButtonStyle::Secondary, Some(Icon::Edit));
-        if ui.button_icon(
-            "settings.theme.edit",
-            Rect::new(ax, actions_y, edit_w, SMALL_BTN_H),
-            Icon::Edit,
-            edit_label,
-            ButtonStyle::Secondary,
-        ) {
-            app.open_theme_editor_edit(&custom.id);
-        }
-        ax += edit_w + 8.0;
-        let delete_label = tr("theme.delete");
-        let delete_w = button_w(ui, delete_label, ButtonStyle::Secondary, Some(Icon::Trash));
-        if ui.button_icon(
-            "settings.theme.delete",
-            Rect::new(ax, actions_y, delete_w, SMALL_BTN_H),
-            Icon::Trash,
-            delete_label,
-            ButtonStyle::Secondary,
-        ) {
-            app.request_delete_theme(&custom.id);
-        }
-        ax += delete_w + 8.0;
-        // Export du thème actif : JSON réimportable ou CSS à coller dans le
-        // champ de CSS personnalisé.
-        let export_json_label = tr("theme.exportJson");
-        let export_json_w = button_w(ui, export_json_label, ButtonStyle::Secondary, None);
-        if ui.button(
-            "settings.theme.exportJson",
-            Rect::new(ax, actions_y, export_json_w, SMALL_BTN_H),
-            export_json_label,
-            ButtonStyle::Secondary,
-        ) {
-            if copy_text(&custom.to_json_pretty()) {
-                app.toast(tr("theme.exportedJson"), false);
-            } else {
-                app.toast(tr("theme.exportFailed"), true);
+    let action_buttons = theme_action_buttons(ui, active_custom.is_some());
+    let action_widths: Vec<f32> = action_buttons.iter().map(|(_, width)| *width).collect();
+    let (action_positions, actions_height) =
+        flow_layout(&action_widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
+    for (index, (action, width)) in action_buttons.iter().enumerate() {
+        let (dx, dy) = action_positions[index];
+        let rect = Rect::new(x + CPX + dx, actions_y + dy, *width, SMALL_BTN_H);
+        match *action {
+            "new" => {
+                if ui.button_icon(
+                    "settings.theme.new",
+                    rect,
+                    Icon::Plus,
+                    tr("theme.new"),
+                    ButtonStyle::Secondary,
+                ) {
+                    app.open_theme_editor_new();
+                }
             }
-        }
-        ax += export_json_w + 8.0;
-        let export_css_label = tr("theme.exportCss");
-        let export_css_w = button_w(ui, export_css_label, ButtonStyle::Secondary, None);
-        if ui.button(
-            "settings.theme.exportCss",
-            Rect::new(ax, actions_y, export_css_w, SMALL_BTN_H),
-            export_css_label,
-            ButtonStyle::Secondary,
-        ) {
-            if copy_text(&custom.to_css()) {
-                app.toast(tr("theme.exportedCss"), false);
-            } else {
-                app.toast(tr("theme.exportFailed"), true);
+            "edit" => {
+                if let Some(custom) = &active_custom
+                    && ui.button_icon(
+                        "settings.theme.edit",
+                        rect,
+                        Icon::Edit,
+                        tr("theme.edit"),
+                        ButtonStyle::Secondary,
+                    )
+                {
+                    app.open_theme_editor_edit(&custom.id);
+                }
             }
+            "delete" => {
+                if let Some(custom) = &active_custom
+                    && ui.button_icon(
+                        "settings.theme.delete",
+                        rect,
+                        Icon::Trash,
+                        tr("theme.delete"),
+                        ButtonStyle::Secondary,
+                    )
+                {
+                    app.request_delete_theme(&custom.id);
+                }
+            }
+            "importJson" => {
+                if ui.button(
+                    "settings.theme.importJson",
+                    rect,
+                    tr("theme.importJson"),
+                    ButtonStyle::Secondary,
+                ) {
+                    let default_row_h = if app.library.settings.ui_compact {
+                        44.0
+                    } else {
+                        54.0
+                    };
+                    app.modal = Some(crate::app::Modal::ThemeEditor(Box::new(
+                        crate::views::theme_editor::ThemeEditorState::importing(default_row_h),
+                    )));
+                }
+            }
+            "exportJson" => {
+                if let Some(custom) = &active_custom
+                    && ui.button(
+                        "settings.theme.exportJson",
+                        rect,
+                        tr("theme.exportJson"),
+                        ButtonStyle::Secondary,
+                    )
+                {
+                    if copy_text(&custom.to_json_pretty()) {
+                        app.toast(tr("theme.exportedJson"), false);
+                    } else {
+                        app.toast(tr("theme.exportFailed"), true);
+                    }
+                }
+            }
+            "exportCss" => {
+                if let Some(custom) = &active_custom
+                    && ui.button(
+                        "settings.theme.exportCss",
+                        rect,
+                        tr("theme.exportCss"),
+                        ButtonStyle::Secondary,
+                    )
+                {
+                    if copy_text(&custom.to_css()) {
+                        app.toast(tr("theme.exportedCss"), false);
+                    } else {
+                        app.toast(tr("theme.exportFailed"), true);
+                    }
+                }
+            }
+            "exportFile" => {
+                if let Some(custom) = &active_custom
+                    && ui.button(
+                        "settings.theme.exportFile",
+                        rect,
+                        tr("theme.exportFile"),
+                        ButtonStyle::Secondary,
+                    )
+                {
+                    app.open_theme_export_file(&custom.id);
+                }
+            }
+            _ => {}
         }
-        ax += export_css_w + 8.0;
     }
-    let import_label = tr("theme.importJson");
-    let import_w = button_w(ui, import_label, ButtonStyle::Secondary, None);
-    if ui.button(
-        "settings.theme.importJson",
-        Rect::new(ax, actions_y, import_w, SMALL_BTN_H),
-        import_label,
-        ButtonStyle::Secondary,
-    ) {
-        let default_row_h = if app.library.settings.ui_compact {
-            44.0
-        } else {
-            54.0
-        };
-        app.modal = Some(crate::app::Modal::ThemeEditor(Box::new(
-            crate::views::theme_editor::ThemeEditorState::importing(default_row_h),
-        )));
-    }
-    ry = actions_y + SMALL_BTN_H + 6.0;
+    ry = actions_y + actions_height + 6.0;
     let mut rounded = app.library.settings.rounded_corners;
-    let (_, rounded_changed) = row_toggle(
+    let (rounded_h, rounded_changed) = row_toggle(
         ui,
         x,
         ry,
@@ -1273,6 +1366,23 @@ fn card_lang_theme(
     );
     if rounded_changed {
         app.library.settings.rounded_corners = rounded;
+        app.mark_dirty();
+    }
+    ry += rounded_h;
+    let mut reduce_motion = app.library.settings.reduce_motion;
+    let (_, motion_changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.reduceMotion",
+        tr("settings.reduceMotion"),
+        tr("settings.reduceMotionHint"),
+        &mut reduce_motion,
+        false,
+    );
+    if motion_changed {
+        app.library.settings.reduce_motion = reduce_motion;
         app.mark_dirty();
     }
     let lang = lang_choice.as_deref().map(from_code);
