@@ -1667,9 +1667,13 @@ fn theme_export_filename(id: &str) -> String {
     )
 }
 
-/// Écrit un fichier de thème de façon atomique : fichier temporaire voisin,
-/// puis renommage, pour ne jamais laisser un export tronqué.
+/// Écrit un fichier de thème de façon atomique : fichier temporaire voisin
+/// créé en exclusivité (`create_new`, jamais de lien symbolique suivi),
+/// synchronisé sur disque, puis renommé pour ne jamais laisser un export
+/// tronqué. Un nom déjà pris (autre instance, lien planté) est réessayé avec
+/// un suffixe différent.
 fn write_theme_file(path: &Path, json: &str) -> Result<(), String> {
+    use std::io::Write as _;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
@@ -1677,17 +1681,45 @@ fn write_theme_file(path: &Path, json: &str) -> Result<(), String> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("theme");
-    let temp_name = format!(".{file_name}.tmp-{}", std::process::id());
-    let temp = match parent {
-        Some(parent) => parent.join(temp_name),
-        None => PathBuf::from(temp_name),
-    };
-    std::fs::write(&temp, json.as_bytes()).map_err(|error| error.to_string())?;
-    if let Err(error) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error.to_string());
+    let mut last_error = String::new();
+    for attempt in 0..8u32 {
+        let suffix = if attempt == 0 {
+            std::process::id().to_string()
+        } else {
+            format!("{}-{attempt}", std::process::id())
+        };
+        let temp_name = format!(".{file_name}.tmp-{suffix}");
+        let temp = match parent {
+            Some(parent) => parent.join(temp_name),
+            None => PathBuf::from(temp_name),
+        };
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_error = error.to_string();
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let written = file
+            .write_all(json.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = written {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.to_string());
+        }
+        if let Err(error) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.to_string());
+        }
+        return Ok(());
     }
-    Ok(())
+    Err(last_error)
 }
 
 #[cfg(test)]
@@ -1721,6 +1753,21 @@ mod tests {
             .filter(|entry| entry.path() != path)
             .collect();
         assert!(leftovers.is_empty());
+        // Un lien symbolique planté au nom du fichier temporaire n'est pas
+        // suivi : l'écriture crée un autre temporaire exclusif et la cible
+        // du lien reste intacte.
+        #[cfg(unix)]
+        {
+            let victim = dir.join("victime.txt");
+            std::fs::write(&victim, "intact").unwrap();
+            let target = dir.join("avec-lien.quarktheme");
+            let planted = dir.join(format!(".avec-lien.quarktheme.tmp-{}", std::process::id()));
+            std::os::unix::fs::symlink(&victim, &planted).unwrap();
+            write_theme_file(&target, "{\"a\":3}").unwrap();
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "intact");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"a\":3}");
+            let _ = std::fs::remove_file(&planted);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

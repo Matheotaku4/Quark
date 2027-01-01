@@ -1292,6 +1292,7 @@
   "theme.importJson": "Import JSON",
   "theme.importPlaceholder": "Paste a theme JSON here…",
   "theme.importTitle": "Import a theme",
+  "theme.importTooLarge": "File too large (maximum {max} bytes).",
   "theme.imported": "Theme imported: review it and save it.",
   "theme.light": "Light",
   "theme.new": "Create theme",

@@ -175,6 +175,9 @@ impl App {
         ui.focusables
             .iter()
             .filter(|item| {
+                if !item.is_visible() {
+                    return false;
+                }
                 if osk {
                     item.id.starts_with("osk.")
                 } else if menu {
@@ -773,5 +776,55 @@ impl App {
             return Some(id.clone());
         }
         self.running.keys().next().cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::Rect;
+    use crate::theme::Theme;
+    use crate::ui::ButtonStyle;
+
+    #[test]
+    fn la_manette_ignore_les_elements_hors_de_la_zone_visible() {
+        let mut ui = Ui::new(Theme::from_id("amoled"), 800, 600, None);
+        let theme = ui.theme.clone();
+        let rect = Rect::new(10.0, 10.0, 300.0, 200.0);
+        let mut scroll = 0.0_f32;
+        let draw = |ui: &mut Ui, scroll: &mut f32| {
+            ui.begin_frame(800, 600, theme.clone());
+            let top_y = ui.begin_scroll("zone", rect, 1000.0, scroll);
+            let _ = ui.button(
+                "haut",
+                Rect::new(20.0, top_y + 20.0, 120.0, 36.0),
+                "Haut",
+                ButtonStyle::Primary,
+            );
+            let _ = ui.button(
+                "bas",
+                Rect::new(20.0, top_y + 700.0, 120.0, 36.0),
+                "Bas",
+                ButtonStyle::Primary,
+            );
+            ui.end_scroll(rect, 1000.0, *scroll);
+            ui.end_frame();
+        };
+        draw(&mut ui, &mut scroll);
+        // Le bouton hors écran reste dans la liste (Tab peut le viser) mais la
+        // manette ne l'atteint pas directement : elle fait défiler la zone.
+        assert!(ui.focusables.iter().any(|item| item.id == "bas"));
+        let scope = App::deck_scope(&ui, false, false);
+        assert!(scope.iter().any(|item| item.id == "haut"));
+        assert!(
+            !scope.iter().any(|item| item.id == "bas"),
+            "un élément hors écran ne doit pas être atteint à la manette"
+        );
+        // Une fois la zone défilée, c'est « bas » qui est atteignable.
+        scroll = 700.0;
+        draw(&mut ui, &mut scroll);
+        let scope = App::deck_scope(&ui, false, false);
+        assert!(scope.iter().any(|item| item.id == "bas"));
+        assert!(!scope.iter().any(|item| item.id == "haut"));
     }
 }

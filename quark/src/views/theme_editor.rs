@@ -195,8 +195,9 @@ impl ThemeEditorState {
             .read_to_end(&mut bytes)
             .map_err(|error| format!("{} : {error}", tr("toast.error")))?;
         if bytes.len() > MAX_CUSTOM_THEME_BYTES {
-            return Err(format!(
-                "Fichier trop volumineux (maximum {MAX_CUSTOM_THEME_BYTES} octets)."
+            return Err(tf(
+                "theme.importTooLarge",
+                &[("max", &MAX_CUSTOM_THEME_BYTES.to_string())],
             ));
         }
         let custom = CustomTheme::from_json(&String::from_utf8_lossy(&bytes))?;

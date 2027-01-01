@@ -1292,6 +1292,7 @@
   "theme.importJson": "JSON importieren",
   "theme.importPlaceholder": "JSON-Design hier einfügen…",
   "theme.importTitle": "Design importieren",
+  "theme.importTooLarge": "Datei zu groß (höchstens {max} Bytes).",
   "theme.imported": "Design importiert: prüfe es und speichere es.",
   "theme.light": "Hell",
   "theme.new": "Design erstellen",

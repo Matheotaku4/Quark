@@ -22,11 +22,14 @@ Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
   (`settings.reduce_motion`, défaut faux, ancienne config conservée) qui
   saute les défilements animés ; Tab amène l'élément focalisé à l'écran
   quand il est hors de la zone visible d'un `ScrollFrame` (`ui.rs`).
+- **Manette** : la navigation Deck n'atteint plus les éléments hors de la
+  zone visible d'une zone défilante (`Focusable::is_visible`) ; au bord, elle
+  fait défiler la zone comme avant (`app_deck.rs`).
 - **Thèmes par fichier** : import d'un fichier `.json`/`.quarktheme`
   (16 Kio max) par sélecteur ou texte collé ; export par dossier + nom via
-  une modale, écriture atomique (temporaire puis renommage), 8 clés i18n
-  dans les six langues (`theme_editor.rs`, `app_tools.rs`,
-  `extra_modals.rs`, `settings.rs`).
+  une modale, écriture atomique et exclusive (temporaire `create_new`,
+  `sync_all`, puis renommage), 9 clés i18n dans les six langues
+  (`theme_editor.rs`, `app_tools.rs`, `extra_modals.rs`, `settings.rs`).
 - **Wayland** : le damage compare les tampons par tuiles de 64 px, fusionne
   les tuiles modifiées en rectangles disjoints (16 max) et envoie un
   `damage_buffer` par rectangle ; repli plein écran au-delà (`wayland.rs`).
@@ -37,11 +40,12 @@ Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
   bannière 1920×620 se décode seule, les jaquettes restent parallèles). Pic
   RSS `realistic` ramené de 70–81 Mo à 53,7–54,6 Mo sur 12 essais avec
   visuels de démo (48,9–56,7 Mo sans). Seuils de `tools/perf-budget.sh`
-  resserrés (×1,5–2,5 au lieu de ×1,4–1,6).
+  resserrés (dessin, conversion et pics RSS ; seuil `realistic` 62 Mo au lieu
+  de 80).
 - **Réseau** : client HTTP de téléchargement partagé par politique
   (`net::download_client_with`), utilisé aussi par l'updater (`update.rs`).
 - **Tests** : 861 cœurs (5 ignorés, plus 2 `critical_flows` et 6
-  `gog_cloud_e2e`) et 319 natifs (1 ignoré) ; 1 436 clés dans les six
+  `gog_cloud_e2e`) et 320 natifs (1 ignoré) ; 1 437 clés dans les six
   langues.
 
 ## [4.3.6] - 2026-12-31

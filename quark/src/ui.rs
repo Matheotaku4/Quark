@@ -165,6 +165,18 @@ pub struct Focusable {
     pub clip: Rect,
 }
 
+impl Focusable {
+    /// Vrai si l'élément recoupe sa zone visible : la navigation manette
+    /// n'atteint que les éléments à l'écran (Tab, lui, peut viser hors écran
+    /// et fait défiler la zone).
+    pub fn is_visible(&self) -> bool {
+        self.rect.right() > self.clip.x
+            && self.rect.x < self.clip.right()
+            && self.rect.bottom() > self.clip.y
+            && self.rect.y < self.clip.bottom()
+    }
+}
+
 /// Capture des touches de navigation par le mode Deck.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeckCapture {

@@ -4718,13 +4718,11 @@ impl App {
             }
             PickTarget::ThemeImport => {
                 let path = Path::new(&value);
-                let result = match self.modal.as_mut() {
-                    Some(Modal::ThemeEditor(state)) => state.import_file(path),
-                    _ => Err(tr("theme.importTitle").to_string()),
-                };
-                match result {
-                    Ok(()) => self.toast(tr("theme.imported"), false),
-                    Err(error) => self.toast(&error, true),
+                if let Some(Modal::ThemeEditor(state)) = self.modal.as_mut() {
+                    match state.import_file(path) {
+                        Ok(()) => self.toast(tr("theme.imported"), false),
+                        Err(error) => self.toast(&error, true),
+                    }
                 }
             }
             PickTarget::ThemeExportDir(filename) => {

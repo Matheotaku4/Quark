@@ -303,7 +303,7 @@ attempts per scenario; the CI budget now judges every attempt):**
   flatpak-builder and linted), `perf.yml` (native performance budget),
   `fuzz.yml` (scheduled parsers fuzzing) and `release.yml` (tar.gz, .deb,
   AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 319 native tests (1 ignored) and the core test suite (861 tests,
+- **Tests**: 320 native tests (1 ignored) and the core test suite (861 tests,
   5 ignored, plus 2 critical flow and 6 GOG cloud end-to-end tests) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev

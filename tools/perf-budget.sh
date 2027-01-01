@@ -23,11 +23,12 @@ fail=0
 # check_bench <scénario> <avg_draw_ms_max> <p95_draw_ms_max> <avg_convert_ms_max> <peak_rss_mb_max>
 # Seuils calés sur la distribution release après les correctifs d'après
 # 4.3.6 sur VM partagée (mesures : realistic 1,4–3,0 ms / p95 jusqu'à 5,2 ms /
-# pic RSS 54–65 Mo ; customize 9,9 ms / p95 jusqu'à 26 ms ; storage 2,5 ms /
-# p95 5,6 ms ; scroll-storage 3,7 ms ; crash 2,4–4,0 ms ; themes 2,5 ms /
-# p95 5,2 ms), avec une marge d'environ 1,5 à 2,5 fois sur le pire essai pour
-# absorber le bruit des runners CI. Les seuils sont resserrés par rapport à
-# ceux de la 4.3.6 (×1,4–1,6) : le budget redevient sensible aux régressions.
+# pic RSS 54–60 Mo ; customize 9,9 ms / p95 jusqu'à 26 ms ; storage 2,5 ms /
+# p95 5,6 ms ; scroll-storage 3,7 ms ; crash 2,4–4,0 ms ; themes 2,5–3,1 ms /
+# p95 5,4 ms). Les marges sur le pire essai sont serrées pour détecter une
+# régression : environ 1,04 à 1,2 fois sur les pics RSS et la conversion,
+# 1,5 à 3,3 fois sur le dessin. Les seuils sont resserrés par rapport à ceux
+# de la 4.3.6 (×1,4–1,6).
 # Depuis 4.3.6 chaque essai est jugé (et non plus le meilleur des trois) : le
 # pire essai est affiché et un seul dépassement fait échouer le budget.
 check_bench() {
@@ -79,7 +80,7 @@ check_bench() {
     
 }
 
-check_bench realistic 7.0 12.0 5.5 70.0
+check_bench realistic 7.0 12.0 5.5 62.0
 check_bench mygames 5.5 9.5 5.0 40.0
 check_bench home 7.5 12.0 5.5 52.0
 check_bench library 6.0 10.0 5.0 54.0
