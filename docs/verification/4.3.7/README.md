@@ -11,7 +11,7 @@ partagée à 4 cœurs. Ni `flatpak`, ni `desktop-file-validate`, ni
 `appstreamcli`, ni `flatpak-builder-lint`, ni `makepkg`, ni `minisign`, ni
 serveur X ou Wayland dans le conteneur.
 
-Statut : **en préparation**.
+Statut : **publiée** (release GitHub du 2027-01-01, tag `v4.3.7`).
 
 ## Contenu et preuves
 
@@ -28,7 +28,7 @@ Statut : **en préparation**.
 | Cache des jaquettes | corrigé | Bouton « Vider le cache » dans Réglages → Illustrations (`ArtworkCache::refresh_all`, `clear_remote_cache`) : vide les caches disque et mémoire, oublie les échecs, abandonne les décodages différés, ignore les résultats déjà en vol et supprime les fichiers temporaires du cache disque ; le compteur d'octets ne compte plus deux fois une entrée remplacée et ne garde que les octets réellement restants si une suppression échoue. Tests `le_compteur_du_cache_disque_ne_compte_pas_deux_fois_une_entree_remplacee` et `le_vidage_du_cache_memoire_ignore_les_resultats_en_attente`. |
 | Sécurité des dépendances | corrigé | `ammonia` 4.2.7 → 4.2.9 (RUSTSEC-2026-0756 / CVE-2026-163707, panique sur des blocs CSS très imbriqués dans `style` si `filter_style_properties` est activé ; le `Builder::default()` de Quark ne l'active pas) et `zbus`/`zbus_macros` 5.19.2 → 5.19.3 (RUSTSEC-2026-0752, interblocage d'un service D-Bus ; `ksni` 0.3.9 utilise zbus 5). Lockfiles cœur/natif, `flatpak/cargo-sources.json` et recette Flatpak alignés ; `cargo deny check` vert pour le cœur et l'app native. |
 | Budget de performance | resserré, vert | Seuils de `tools/perf-budget.sh` abaissés (dessin, conversion, pics RSS ; `realistic` 62 Mo au lieu de 80 ; `themes` 5,5 / 9,5 ms / 36 Mo) ; chaque essai des trois est jugé. Les 11 scénarios passent sur le binaire release 4.3.7 (journal `artifacts/perf-437-final.log`). |
-| Version et distribution | prêt | Version 4.3.7 : manifestes, lockfiles, README, site, métadonnées Flatpak (entrée datée), AUR `quark-bin` (somme `LICENSE` réelle, archive `SKIP` avant publication), `whatsnew.body` dans les six langues, notes `docs/release-notes.md`, wiki et cette fiche. Recette Flatpak épinglée sur le commit de contenu. `check-version.sh` et `check-flatpak.sh` verts. |
+| Version et distribution | publié | Version 4.3.7 : manifestes, lockfiles, README, site, métadonnées Flatpak (entrée datée), AUR `quark-bin` (somme `LICENSE` réelle et somme d'archive reportée après publication), `whatsnew.body` dans les six langues, notes `docs/release-notes.md`, wiki et cette fiche. Recette Flatpak épinglée sur le commit de contenu. `check-version.sh` et `check-flatpak.sh` verts. Release GitHub publiée le 2027-01-01 (12 assets). |
 
 ## Contrôles locaux exécutés
 
@@ -42,7 +42,7 @@ Statut : **en préparation**.
 | `cargo deny check` (cœur) | vert : advisories, bans, licenses et sources ok |
 | `cd quark && cargo deny --config ../deny.toml check` | vert : advisories, bans, licenses et sources ok |
 | `cargo check --manifest-path fuzz/Cargo.toml --bins` | vert (8 cibles) |
-| `./tools/check-version.sh` | `Version alignée : 4.3.7` (somme `LICENSE` réelle, archive `SKIP` avant tag) |
+| `./tools/check-version.sh` | `Version alignée : 4.3.7` (somme `LICENSE` réelle ; archive `SKIP` avant tag, puis somme réelle après publication) |
 | `./tools/check-flatpak.sh` | vert (manifeste, sources Cargo, metainfo, desktop et icône cohérents) |
 | Workflows YAML | `yaml.safe_load` vert sur les 8 fichiers |
 | `./tools/perf-budget.sh quark/target/release/quark` | vert, 11 scénarios, chaque essai jugé |
@@ -70,8 +70,8 @@ Statut : **en préparation**.
 - **Pic RSS `realistic`** : 58,9–59,7 Mo sur 12 essais au calme avec les
   visuels de démo (`artifacts/perf-437-realistic-art.log`), 53,2–54,3 Mo sur
   6 essais sans visuels ; sous le garde-fou 61 Mo.
-- **CI** : workflows lancés sur le commit tagué et sur `main` après
-  publication ; résultats reportés dans la section Publication.
+- **CI** : tous les workflows du tag `v4.3.7` et de `main` après publication
+  sont verts (détail dans la section Publication).
 
 ## Limites et risques restants
 
@@ -93,6 +93,58 @@ Statut : **en préparation**.
 
 ## Publication
 
-Section complétée après la publication de la release GitHub (tag, heure,
-run du workflow `release`, assets et sommes, sommes AUR, commit
-post-publication).
+- **Commits et tag** : commit de contenu
+  `1daae829fdda440cc5c46d36a594f4555bd10f60` (« Prépare la version 4.3.7 :
+  accessibilité, thèmes par fichier, images et sécurité »), puis commit
+  d'épinglage Flatpak `d7a0fabdceab75a004cc01c3bc06cb88f96429f5` (« Épingle la
+  recette Flatpak 4.3.7 sur le commit de contenu ») portant le tag léger
+  `v4.3.7`. Le tag `v4.3.6` reste sur
+  `eea2f49816d106657e3d0cefbc6ce8a90540ed5b` (non déplacé).
+- **Release GitHub** : `Quark v4.3.7`, tag `v4.3.7`, non brouillon et non
+  pré-release, publiée le **2027-01-01 à 15:40:30 UTC** :
+  <https://github.com/Matheotaku4/Quark/releases/tag/v4.3.7>. Corps de la
+  release : `docs/release-notes.md`.
+- **Workflow `release`** ([run 53158415075](https://github.com/Matheotaku4/Quark/actions/runs/53158415075)) :
+  succès ; jobs `guard`, `test` (versions, tag, recette Flatpak, contrôles
+  Rust) et `build` (binaire, archives, AUR, Flatpak, minisign, publication)
+  tous verts.
+- **Workflows du tag `v4.3.7`** (commit `d7a0fab`) : tous verts — `Rust`
+  ([53158415117](https://github.com/Matheotaku4/Quark/actions/runs/53158415117)),
+  `flatpak` ([53158415059](https://github.com/Matheotaku4/Quark/actions/runs/53158415059)),
+  `perf` ([53158415072](https://github.com/Matheotaku4/Quark/actions/runs/53158415072)),
+  `Fuzz` ([53158415068](https://github.com/Matheotaku4/Quark/actions/runs/53158415068)).
+- **Workflows de `main`** (commit `d7a0fab`) : tous verts — `Rust`
+  ([53158392399](https://github.com/Matheotaku4/Quark/actions/runs/53158392399)),
+  `flatpak` ([53158392404](https://github.com/Matheotaku4/Quark/actions/runs/53158392404)),
+  `perf` ([53158392472](https://github.com/Matheotaku4/Quark/actions/runs/53158392472)),
+  `visual` ([53158392384](https://github.com/Matheotaku4/Quark/actions/runs/53158392384)),
+  `wiki` ([53158392552](https://github.com/Matheotaku4/Quark/actions/runs/53158392552)),
+  `pages` ([53158392425](https://github.com/Matheotaku4/Quark/actions/runs/53158392425)).
+- **Assets (12)** : 4 archives, 4 sommes `.sha256` et 4 signatures
+  `.minisig`.
+
+| Asset | Taille (octets) | SHA-256 |
+| --- | ---: | --- |
+| `quark-4.3.7-linux-x86_64.tar.gz` | 11 153 354 | `04efefe292756b021a37272f04b08efb65ca737e8ef2e17d8a32e9ba8c9178d6` |
+| `quark-4.3.7-linux-x86_64.AppImage` | 11 123 192 | `66f029669c17dea514b4004e4d585c05b438e7d6093c8c45cc40063f7a16c583` |
+| `quark-4.3.7-linux-x86_64.deb` | 8 354 804 | `042785bf756838ae70ac59f09ed9fdc4a637d8df780f27f763263597c04a1cdf` |
+| `quark-4.3.7-linux-x86_64.flatpak` | 7 641 904 | `b417961612406dc0123cc48703b0850b4ca01951715ffe3bb3e5caeb8d57d1b2` |
+| `.minisig` (4 fichiers) | 328 / 326 / 323 / 327 | signatures Ed25519 présentes (AppImage / tar.gz / deb / flatpak) |
+
+- **Vérifications locales des assets** (téléchargés depuis la release dans
+  `artifacts/release-437/`) : `sha256sum -c` OK sur les 4 fichiers `.sha256` ;
+  archive `tar.gz` extraite → `Quark 4.3.7` ; paquet `.deb` extrait
+  (`data.tar.zst`) → `usr/bin/quark --version` = `Quark 4.3.7` ; AppImage
+  extrait avec `--appimage-extract` (FUSE absent dans le conteneur) →
+  `squashfs-root/AppRun --version` = `Quark 4.3.7`. Le workflow `release` a
+  aussi exécuté le binaire, installé le `.deb` et installé le bundle Flatpak
+  avec `flatpak run … --version` = `Quark 4.3.7` avant publication. Limite :
+  `minisign` est absent du conteneur, les signatures `.minisig` n'ont pas pu
+  être vérifiées localement ; elles ont été produites par l'étape minisign du
+  workflow et publiées avec les archives.
+- **AUR `quark-bin`** : `tools/update-aur-checksums.sh 4.3.7` exécuté sur
+  `main` après publication ; `PKGBUILD` et `.SRCINFO` portent la somme
+  d'archive `04efefe2…8d6` et la somme `LICENSE` `a6efc91b…88b` (commit
+  `0ba8844d21603a4ed66e7ce2c8e8729bdaa14016`, « Publie les sommes AUR
+  4.3.7 ») ; `check-version.sh` est vert sans note `SKIP`. AUR et Flathub ne
+  sont pas publiés par ce dépôt.
