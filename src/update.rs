@@ -10,7 +10,6 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Dépôt dont on suit les releases.
@@ -50,10 +49,10 @@ const MAX_DECOMPRESSED: u64 = 256 * 1024 * 1024;
 const MAX_APPIMAGE: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 const MAX_SIGNATURE: u64 = 64 * 1024;
-/// Délais du client de téléchargement : aucun délai total (une archive de
-/// 25 Mo sur une connexion lente dépasse légitimement les 25 s des appels
-/// API) ; seuls la connexion et l'inactivité de lecture sont bornées.
-const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Délai d'inactivité de lecture du client de téléchargement de l'updater :
+/// aucun délai total (une archive de 25 Mo sur une connexion lente dépasse
+/// légitimement les 25 s des appels API) ; la connexion est bornée par
+/// `net::DOWNLOAD_CONNECT_TIMEOUT`.
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(90);
 const REDIRECT_LIMIT: usize = 5;
 
@@ -372,16 +371,7 @@ fn update_temp_name(name: &str) -> bool {
             || name.contains(".minisig.part-"))
 }
 
-/// Client de téléchargement : en mode bloquant, `timeout` borne chaque
-/// opération (envoi, puis chaque lecture) et non la durée totale : un long
-/// transfert qui progresse n'est jamais coupé, un serveur muet l'est au bout
-/// de 90 s. Résolveur public et redirections limitées aux hôtes GitHub.
-fn base_download_builder() -> reqwest::blocking::ClientBuilder {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
-        .timeout(DOWNLOAD_READ_TIMEOUT)
-}
-
+/// Redirections de l'updater : limitées aux hôtes GitHub approuvés.
 fn download_redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= REDIRECT_LIMIT {
@@ -394,13 +384,16 @@ fn download_redirect_policy() -> reqwest::redirect::Policy {
     })
 }
 
+/// Client de téléchargement de l'updater : même résolveur public, même délai
+/// de connexion et même absence de délai total que `net::download_client`,
+/// avec un délai d'inactivité de 90 s et les redirections GitHub.
 fn asset_client() -> Result<Client, String> {
-    base_download_builder()
-        .user_agent(crate::artwork::user_agent())
-        .dns_resolver(Arc::new(crate::net::PublicResolver))
-        .redirect(download_redirect_policy())
-        .build()
-        .map_err(|_| "initialisation du client de téléchargement impossible".to_string())
+    crate::net::download_client_with(
+        DOWNLOAD_READ_TIMEOUT,
+        &crate::artwork::user_agent(),
+        "github",
+        download_redirect_policy,
+    )
 }
 
 /// Télécharge `url` dans un fichier privé exclusif, en flux et avec plafond.
@@ -1886,7 +1879,7 @@ mod tests {
             "un délai total coupe le transfert lent"
         );
         // Nouveau client : aucun délai total, seule l'inactivité est bornée.
-        let client = base_download_builder()
+        let client = crate::net::download_builder("Quark-test", DOWNLOAD_READ_TIMEOUT)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()

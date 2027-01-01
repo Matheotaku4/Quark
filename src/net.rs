@@ -79,13 +79,15 @@ pub fn public_redirect_policy(limit: usize) -> reqwest::redirect::Policy {
 /// de références et le pool de connexions TLS est partagé par tous les
 /// appels qui utilisent le même délai et le même agent utilisateur.
 type ClientCache = OnceLock<Mutex<HashMap<(Duration, String), reqwest::blocking::Client>>>;
+type DownloadClientCache =
+    OnceLock<Mutex<HashMap<(Duration, String, String), reqwest::blocking::Client>>>;
 
 static PUBLIC_CLIENTS: ClientCache = OnceLock::new();
-static DOWNLOAD_CLIENTS: ClientCache = OnceLock::new();
+static DOWNLOAD_CLIENTS: DownloadClientCache = OnceLock::new();
 
-fn cached_client(
-    cache: &ClientCache,
-    key: (Duration, String),
+fn cached_client<K: Eq + std::hash::Hash>(
+    cache: &OnceLock<Mutex<HashMap<K, reqwest::blocking::Client>>>,
+    key: K,
     build: impl FnOnce() -> Result<reqwest::blocking::Client, String>,
 ) -> Result<reqwest::blocking::Client, String> {
     let map = cache.get_or_init(|| Mutex::new(HashMap::new()));
@@ -144,11 +146,14 @@ pub const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// c'est un délai d'inactivité, sans délai total sur le transfert. Ne pas lire
 /// une réponse de ce client avec `Response::bytes()`, qui réimposerait un
 /// délai total.
-fn download_builder(user_agent: &str) -> reqwest::blocking::ClientBuilder {
+pub(crate) fn download_builder(
+    user_agent: &str,
+    timeout: Duration,
+) -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .user_agent(user_agent)
         .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
-        .timeout(DOWNLOAD_IDLE_TIMEOUT)
+        .timeout(timeout)
 }
 
 /// Client HTTP dédié aux téléchargements de fichiers : délai de connexion et
@@ -156,20 +161,36 @@ fn download_builder(user_agent: &str) -> reqwest::blocking::ClientBuilder {
 /// résolution DNS publique et mêmes redirections contrôlées que
 /// `public_client`.
 pub fn download_client(user_agent: &str) -> Result<reqwest::blocking::Client, String> {
+    download_client_with(DOWNLOAD_IDLE_TIMEOUT, user_agent, "public", || {
+        public_redirect_policy(5)
+    })
+}
+
+/// Même client de téléchargement, avec le délai d'inactivité et la politique
+/// de redirection de l'appelant (par exemple limitée aux hôtes GitHub pour
+/// l'updater). Le client est partagé par processus : `policy_key` distingue
+/// les politiques dans le cache, le résolveur public et le repli fermé
+/// restent les mêmes que pour `download_client`.
+pub fn download_client_with(
+    timeout: Duration,
+    user_agent: &str,
+    policy_key: &str,
+    policy: impl Fn() -> reqwest::redirect::Policy,
+) -> Result<reqwest::blocking::Client, String> {
     cached_client(
         &DOWNLOAD_CLIENTS,
-        (DOWNLOAD_IDLE_TIMEOUT, user_agent.to_string()),
+        (timeout, policy_key.to_string(), user_agent.to_string()),
         || {
-            let build = |policy| {
-                download_builder(user_agent)
+            let build = |redirect| {
+                download_builder(user_agent, timeout)
                     .dns_resolver(Arc::new(PublicResolver))
-                    .redirect(policy)
+                    .redirect(redirect)
                     .build()
                     .map_err(|_| {
                         "initialisation du client de téléchargement impossible".to_string()
                     })
             };
-            build(public_redirect_policy(5)).or_else(|_| {
+            build(policy()).or_else(|_| {
                 // Repli fermé : jamais de client sans contrôle des redirections.
                 build(reqwest::redirect::Policy::none())
             })
@@ -514,7 +535,7 @@ mod tests {
         // Nouveau client : le délai de 120 ms borne l'attente des en-têtes et
         // l'inactivité entre deux morceaux, pas la durée totale (400 ms).
         let (url, server) = trickle(8, Duration::from_millis(50));
-        let client = download_builder("Quark-test")
+        let client = download_builder("Quark-test", DOWNLOAD_IDLE_TIMEOUT)
             .no_proxy()
             .timeout(Duration::from_millis(120))
             .build()
@@ -542,7 +563,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(600));
             }
         });
-        let client = download_builder("Quark-test")
+        let client = download_builder("Quark-test", DOWNLOAD_IDLE_TIMEOUT)
             .no_proxy()
             .timeout(Duration::from_millis(150))
             .build()
@@ -582,10 +603,10 @@ mod tests {
         let map = DOWNLOAD_CLIENTS.get().unwrap().lock().unwrap();
         assert_eq!(
             map.keys()
-                .filter(|(_, name)| name == &download_agent)
+                .filter(|(_, policy, name)| policy == "public" && name == &download_agent)
                 .count(),
             1,
-            "un seul client de téléchargement en cache par agent"
+            "un seul client de téléchargement en cache par agent et politique"
         );
         drop(map);
         let _ = (&first, &second);
